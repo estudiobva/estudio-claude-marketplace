@@ -7,6 +7,7 @@ Todo se lee de la unidad compartida, sin escribir nada.
 - FCI: valorización y rendimiento de 0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026.
 """
 import collections
+from datetime import date
 import glob
 import os
 import unicodedata
@@ -346,11 +347,25 @@ if __name__ == "__main__":
     print(ncr_papel("202608"), ncr_papel("202609"))
 
 
-PLANES = os.path.join(UNIDAD, "0 - ESTUDIO - 00000000000", "INFORME_PLANES_FACILIDADES_20260925-1_2.xlsx")
+def _informe_planes():
+    """El INFORME_PLANES_FACILIDADES_AAAAMMDD*.xlsx más nuevo de 0 - ESTUDIO (planes-facilidades-arca)."""
+    fs = sorted(glob.glob(os.path.join(UNIDAD, "0 - ESTUDIO - 00000000000", "INFORME_PLANES_FACILIDADES_*.xlsx")))
+    fs = [f for f in fs if not os.path.basename(f).startswith("~$")]
+    return fs[-1] if fs else None
+
+
+PLANES = _informe_planes()
+PLANES_FECHA = None
+if PLANES:
+    import re as _re
+    _m = _re.search(r"_(\d{8})", os.path.basename(PLANES))
+    PLANES_FECHA = _m and date(int(_m[1][:4]), int(_m[1][4:6]), int(_m[1][6:]))
 
 
 def planes():
     """Planes de facilidades ARCA: capital pendiente (sin intereses futuros) e intereses pagados por mes."""
+    if not PLANES:
+        return 0.0, [], [None] * len(MESES_AAAAMM)
     wb = openpyxl.load_workbook(PLANES, read_only=True, data_only=True)
     pend, det, planes_ids = 0.0, [], set()
     for r in wb["PLANES VIGENTES"].iter_rows(values_only=True):

@@ -28,7 +28,7 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && python scripts/generar_lote.py
 | `--eerr-dir=` | De dónde lee los EERR. Default: `EERR 2026/EECC anterior`. Usar una carpeta con EERR calculados cuando Excel no recalcula (ver abajo). |
 | `--config-dir=` | Carpeta de configs (default: `EERR 2026/Config Balance`). |
 
-Claves del config: `cierre` (AAAA-MM-DD; default 2026-11-30), `ultimo_mes_con_datos` (AAAAMM; default el mes anterior al actual), `meses_cargados` (pisa el cálculo anterior), `razon_social`, `registro`, `ejercicio_nro`, `bancos`, `fci_2025`, `deudas_bancarias`, `ganancias_2025`, `mapa_anexo2`, `comparativo` (ver `transcribir-comparativo.md`).
+Claves del config: `cierre` (AAAA-MM-DD; default 2026-11-30), `ultimo_mes_con_datos` (AAAAMM; default el mes anterior al actual), `meses_cargados` (pisa el cálculo anterior), `razon_social`, `registro`, `ejercicio_nro`, `bancos`, `fci_2025`, `deudas_bancarias`, `ganancias_2025`, `mapa_anexo2`, `comparativo` (ver `transcribir-comparativo.md`), `retenciones_ganancias` y `prestamos` (ver abajo).
 
 El EERR se busca como `EERR MM-AAAA a MM-AAAA - <nombre>.xlsx` según el cierre. Para un ejercicio que cerró en el año, el EERR es el cerrado; para uno en curso, el vigente.
 
@@ -43,6 +43,13 @@ Muestra por Balance: ventas, gastos, resultado, `ESP25dif` (el comparativo cuadr
 **Papel de trabajo mensual:** se busca en la carpeta del mes y en su subcarpeta `IVA`, con nombre `…papel…` o `Pdetrabajo-AAAAMM…` (nunca "NO VA" ni el AUTOMATICO; si hay versiones, la `(vN)` más alta). Sirve la hoja de compras clasificada con la columna PROVEEDORES o, en el formato Pdetrabajo, con Rubro EERR e Importe imputado por comprobante (incluye los servicios agregados a mano, como Edesur).
 
 **Compras de mercadería (CMV):** en los meses con papel de trabajo mensual clasificado (hoja de compras, columna PROVEEDORES) salen del papel, con las notas de crédito y NCR que tiene el papel, igual que los gastos (acuerdo con el socio a cargo). En los meses sin papel, del EERR (libro de compras con el Maestro, sin NCR conciliadas). La hoja 'Origen por mes' muestra la diferencia papel vs libro por mes.
+
+### Saldos que se cargan en el config (desde 0.5.0)
+
+- **`retenciones_ganancias`** (línea d.6): `{importe, cantidad, desde, hasta, corte, consulta, obs}`. Sale de Mis Retenciones de ARCA (`fisco-ar:arca-mis-retenciones`, impuesto 217). Esa consulta es por **año calendario**: bajar los dos años que toca el ejercicio y sumar solo las retenciones con fecha entre el inicio y el cierre. Si se consultó antes del cierre, `corte` es la fecha de la consulta y la línea queda Provisoria.
+- **`prestamos`** (línea "Préstamos bancarios"): `{capital, corte, detalle, obs}`. Capital adeudado del cuadro de marcha (`bancos-bva:cuadro-marcha-prestamos`). Hoy ese script solo cubre Macro, Nación, Patagonia y Provincia: si no se encontró préstamo, dejar solo `obs` (sin `capital`), así la línea queda Pendiente y no se informa 0 por un banco que no se pudo revisar.
+- **`ganancias_2025`**: `saldo_favor` y `quebranto` de la DDJJ de Ganancias del ejercicio anterior (F.713). El acuse de "Presentación de DDJJ y Pagos" no trae importes: hace falta el formulario. Si la DDJJ muestra dos saldos (pág. 1 'Saldo a Favor Contribuyente' y pág. 2 'Saldo a Favor AFIP' por anticipos cancelados con el impuesto a los débitos y créditos), dejar los dos en `nota` sin `saldo_favor` y consultarlo con el socio a cargo.
+- **Planes de facilidades** (h.4): toma el `INFORME_PLANES_FACILIDADES_AAAAMMDD*.xlsx` más nuevo de `0 - ESTUDIO` (`planes-facilidades-arca`). El informe tiene que cubrir **todas** las sociedades: uno parcial dejaría sin planes a las demás.
 
 ### Si Excel no recalcula
 
