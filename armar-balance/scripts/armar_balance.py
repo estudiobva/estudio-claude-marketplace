@@ -182,7 +182,7 @@ LINEAS = [
     ("SEGUROS", "Seguros", COMPRAS, 1, "", "gc"),
     ("SERVICIOS MEDICOS", "Servicios médicos", COMPRAS, 1, "", "gc"),
     ("UNIFORMES", "Uniformes", COMPRAS, 1, "", "gc"),
-    ("Intereses por Facilidades de Pago", "Intereses por facilidades de pago", "Mis Facilidades ARCA: cuotas pagadas, total − capital (0 - ESTUDIO/INFORME_PLANES_FACILIDADES_20260925, hoja DETALLE CUOTAS)", 2, "PROVISORIO: informe al 25/09/2026; faltan cuotas de 10 y 11/2026 y planes de ARBA", "planes"),
+    ("Intereses por Facilidades de Pago", "Intereses por facilidades de pago", "Mis Facilidades ARCA: cuotas pagadas, total − capital (0 - ESTUDIO/INFORME_PLANES_FACILIDADES, hoja DETALLE CUOTAS)", 2, f"PROVISORIO: informe al {fuentes.PLANES_FECHA:%d/%m/%Y}; faltan las cuotas posteriores y los planes de ARBA" if fuentes.PLANES_FECHA else "PROVISORIO: sin informe de planes", "planes"),
     ("Indemnización por Despido", "Indemnización por despido", "Pedido al cliente (liquidación final)", 3, "", "gasto"),
     ("AMORTIZACION", "Amortización bienes de uso", "Anexo 1 (amortización del ejercicio)", 4, "Sale del Anexo 1", "amort"),
 ]
@@ -344,6 +344,9 @@ if not filas_b:
     filas_b = [("b.1", "Fondos comunes de inversión", None, "Extracto del FCI al cierre (acuerdo 12/11)", 1, None, None, "", "Sin reportes 2026 en DRIVE - FCI para esta sociedad")]
 
 G25 = CFG.get("ganancias_2025") or {}
+RET = CFG.get("retenciones_ganancias") or {}
+PRES = CFG.get("prestamos") or {}
+ANTC = CFG.get("anticipos_ganancias") or {}  # si está, pisa lo que sale de los comprobantes de la carpeta Ganancias
 gan_f = f"DDJJ Ganancias 2025 (04-Balances y EECC/2026/Ganancias/{DDJJG})" if DDJJG else "DDJJ Ganancias del ejercicio anterior (no está en 04-Balances y EECC/2026/Ganancias)"
 ant_txt = (f"04-Balances y EECC/2026/Ganancias: {ANT_G['n_vep']} cuota(s) por VEP; {ANT_G['n_comp']} 'compensado'" if ANT_G else "")
 ant_obs = (f"Se excluyen las cuotas compensadas (${ANT_G['comp']:,.2f}) para no duplicar el crédito. Revisar qué cuotas vencen después del {CIERRE[:5]}" if ANT_G else "No hay comprobantes de anticipos en 04-Balances y EECC/2026/Ganancias")
@@ -365,9 +368,14 @@ PAT = [
         ("d.4", "Saldo a favor Ingresos Brutos", ant("d.4"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, D4, CORTE_P,
          f"hoja {hj}, fila {ib_f} (negativo = a favor)" if PS else "", ""),
         ("d.5", "Crédito por Impuesto a los Débitos y Créditos Bancarios", ant("d.5"), "Extractos bancarios: impuesto Ley 25.413 del ejercicio (100% computable si es PyME)", 2, None, None, "", ""),
-        ("d.6", "Retenciones Impuesto a las Ganancias", ant("d.6"), "Mis Retenciones ARCA (fisco-ar arca-mis-retenciones)", 1, None, None, "", "Falta correr la consulta"),
+        ("d.6", "Retenciones Impuesto a las Ganancias", ant("d.6"), "Mis Retenciones ARCA (fisco-ar arca-mis-retenciones), impuesto 217, fechas del ejercicio", 1,
+         RET.get("importe"), RET.get("corte") and date.fromisoformat(RET["corte"]),
+         f"{RET.get('cantidad')} retenciones del {RET.get('desde')} al {RET.get('hasta')} (consulta del {RET.get('consulta')})" if RET else "",
+         RET.get("obs", "") if RET else "Falta correr la consulta (config: retenciones_ganancias)"),
         ("d.7", "Anticipos Impuesto a las Ganancias", ant("d.7"), "SCT ARCA: anticipos del ejercicio MENOS los compensados (acuerdo 12/11)", 1,
-         ANT_G and ANT_G["vep"], ANT_G and date(2026, 11, 19), ant_txt, ant_obs),
+         ANTC.get("importe") if ANTC else (ANT_G and ANT_G["vep"]),
+         (ANTC.get("corte") and date.fromisoformat(ANTC["corte"])) if ANTC else (ANT_G and date(2026, 11, 19)),
+         ANTC.get("detalle", "") if ANTC else ant_txt, ANTC.get("obs", "") if ANTC else ant_obs),
     ]),
     ("e", "Bienes de Cambio", [
         ("e.1", "Mercadería de reventa", ant("e.1"), "Inventario al cierre (inventariador); costos validados con el cliente → 'Cuadro de stock' (hoja Ajustes)", 3, None, None, "", "Se completa desde el Cuadro de stock"),
@@ -388,8 +396,8 @@ PAT = [
         ("h.3", "Sindicatos y obras sociales a pagar", ant("h.3"), "SETI (FATFA, OSPF, ADEF del último mes)", 2, SIND[0], SIND[1] and d_(SIND[1]),
          (f"{SIND[1]} - ZETTI - GASTOS VARIOS.xlsx, hoja Resumen: " + ", ".join(SIND[2])) if SIND[1] else "", "Referencia: lo pagado en el último mes con datos en T&S"),
         ("h.4", "Planes de facilidades de pago ARCA", ant("h.4"), "Mis Facilidades ARCA: capital pendiente, sin intereses futuros", 1, PLAN_PEND if PLAN_DET else None,
-         date(2026, 9, 25) if PLAN_DET else None, "0 - ESTUDIO/INFORME_PLANES_FACILIDADES_20260925-1_2.xlsx, hoja PLANES VIGENTES" if PLAN_DET else "",
-         ("; ".join(PLAN_DET) + ". Revisar desafectación de pagos") if PLAN_DET else "Sin planes vigentes en el informe del 25/09"),
+         fuentes.PLANES_FECHA if PLAN_DET else None, f"0 - ESTUDIO/{os.path.basename(fuentes.PLANES)}, hoja PLANES VIGENTES" if PLAN_DET else "",
+         ("; ".join(PLAN_DET) + ". Revisar desafectación de pagos") if PLAN_DET else (f"Sin planes vigentes en el informe {os.path.basename(fuentes.PLANES)}" if fuentes.PLANES else "No hay INFORME_PLANES_FACILIDADES en 0 - ESTUDIO")),
     ]),
     ("i", "Deudas Fiscales", [
         ("i.1", "IIBB a pagar", ant("i.1"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, I1, CORTE_P, f"hoja {hj}, fila {ib_f}" if PS else "", ""),
@@ -400,7 +408,9 @@ PAT = [
     ]),
     ("j", "Deudas Financieras", [(f"j.{k}", cta, v25, EXTR, 1, None, None, "", obs) for k, (cta, v25, obs) in enumerate(deudas_b, 1)] + [
         (f"j.{len(deudas_b) + 1}", "Préstamos bancarios (capital, sin intereses no devengados)", ant("j.prestamos"),
-         "Cuadro de marcha de préstamos (bancos-bva): valor nominal sin intereses futuros", 1, None, None, "", CFG.get("obs_prestamos", "")),
+         "Cuadro de marcha de préstamos (bancos-bva): valor nominal sin intereses futuros", 1,
+         PRES.get("capital"), PRES.get("corte") and date.fromisoformat(PRES["corte"]), PRES.get("detalle", ""),
+         "; ".join(x for x in (PRES.get("obs", ""), CFG.get("obs_prestamos", "")) if x)),
     ]),
     ("k", "Otras Deudas no corrientes", [
         ("k.1", "Impuesto diferido", ant("k.1"), "Hoja Ganancias: sesión aparte con el socio a cargo", 4, None, None, "", ""),
@@ -988,7 +998,7 @@ og.cell(r, 1, "Matrícula Colegio (T&S): " + "; ".join(MATR_NOTAS))
 r += 1
 og.cell(r, 1, "FCI (rendimiento y saldos): " + ", ".join(FCI_ARCH))
 r += 1
-og.cell(r, 1, "Planes de facilidades ARCA: INFORME_PLANES_FACILIDADES_20260925-1_2.xlsx (hojas PLANES VIGENTES y DETALLE CUOTAS)")
+og.cell(r, 1, f"Planes de facilidades ARCA: {os.path.basename(fuentes.PLANES or '(sin informe)')} (hojas PLANES VIGENTES y DETALLE CUOTAS)")
 
 # ============================================================ Controles
 ct = hoja("Controles", "CONTROLES DEL BALANCE", [6, 70, 20, 14, 60])
