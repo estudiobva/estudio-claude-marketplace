@@ -47,6 +47,9 @@ function aFecha(s) {
   return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : null;
 }
 
+// ARCA (11/2026) paso el detalle de nuevos_planes.aspx a /SeguimientoPlanEnviado/<id>; se aceptan las dos.
+const RE_PLAN = /nuevos_planes\.aspx|\/SeguimientoPlanEnviado\//i;
+
 async function esperar(p) {
   await p.waitForLoadState('domcontentloaded', { timeout: 40000 }).catch(() => {});
   await p.waitForLoadState('networkidle', { timeout: 40000 }).catch(() => {});
@@ -316,7 +319,7 @@ async function leerSubpantalla(mf, botonId, urlRe, lector) {
   if (process.env.FAC_DEBUG) log(`   llegue a ${mf.url().split('/').pop()}; leo`);
   const r = await lector(mf);
   if (process.env.FAC_DEBUG) log(`   leido; vuelvo`);
-  await navegar(mf, mf.locator('a[href="nuevos_planes.aspx"]').first(), /nuevos_planes\.aspx/i);
+  await navegar(mf, mf.locator('a[href="nuevos_planes.aspx"], a[href*="/SeguimientoPlanEnviado/"]').first(), RE_PLAN);
   return r;
 }
 
@@ -326,7 +329,7 @@ async function leerPlan(mf, fila) {
   const obs = [];
   if (!fila.botonId) throw Object.assign(new Error(`La fila ${fila.numero} no tiene boton Detalle`), { code: 'sin_detalle' });
 
-  await navegar(mf, mf.locator(`#${fila.botonId}`), /nuevos_planes\.aspx/i);
+  await navegar(mf, mf.locator(`#${fila.botonId}`), RE_PLAN);
   const datos = await datosDelPlan(mf);
   if (datos.nroPlan && datos.nroPlan !== fila.numero) {
     throw Object.assign(new Error(`Abri el plan ${datos.nroPlan} pero pedi ${fila.numero}`), { code: 'plan_incorrecto' });
@@ -334,21 +337,21 @@ async function leerPlan(mf, fila) {
 
   let pagos = null, cronograma = null;
   try {
-    await navegar(mf, mf.locator('#ContentPlaceHolder1_btnVerPagos'), /detalle_pagos\.aspx/i);
+    await navegar(mf, mf.locator('#ContentPlaceHolder1_btnVerPagos'), /detalle_pagos\.aspx|SeguimientoDetallePagos/i);
     pagos = await leerPagos(mf);
     if (!pagos) obs.push('No encontre la tabla de "Ver Pagos".');
-    await navegar(mf, mf.locator('a[href="nuevos_planes.aspx"]').first(), /nuevos_planes\.aspx/i);
+    await navegar(mf, mf.locator('a[href="nuevos_planes.aspx"], a[href*="/SeguimientoPlanEnviado/"]').first(), RE_PLAN);
   } catch (e) {
     obs.push(`Ver Pagos no cargo: ${e.message.split('\n')[0]}`);
-    if (!/nuevos_planes/i.test(mf.url())) await mf.goBack().catch(() => {});
+    if (!RE_PLAN.test(mf.url())) await mf.goBack().catch(() => {});
     await esperar(mf);
   }
 
   try {
-    await navegar(mf, mf.locator('#ContentPlaceHolder1_btnPlanPago'), /detalle_plan_pago\.aspx/i);
+    await navegar(mf, mf.locator('#ContentPlaceHolder1_btnPlanPago'), /detalle_plan_pago\.aspx|SeguimientoDetallePlanPago/i);
     cronograma = await leerCronograma(mf);
     if (!cronograma) obs.push('No encontre la tabla de "Plan de Pago".');
-    await navegar(mf, mf.locator('a[href="nuevos_planes.aspx"]').first(), /nuevos_planes\.aspx/i);
+    await navegar(mf, mf.locator('a[href="nuevos_planes.aspx"], a[href*="/SeguimientoPlanEnviado/"]').first(), RE_PLAN);
   } catch (e) {
     obs.push(`Plan de Pago no cargo: ${e.message.split('\n')[0]}`);
   }
@@ -360,25 +363,25 @@ async function leerPlan(mf, fila) {
     try { return await fn(); }
     catch (e) {
       obs.push(`${nombre} no cargo: ${e.message.split('\n')[0]}`);
-      if (!/nuevos_planes/i.test(mf.url())) {
-        await mf.locator('a[href="nuevos_planes.aspx"]').first().evaluate(x => x.click()).catch(() => mf.goBack());
+      if (!RE_PLAN.test(mf.url())) {
+        await mf.locator('a[href="nuevos_planes.aspx"], a[href*="/SeguimientoPlanEnviado/"]').first().evaluate(x => x.click()).catch(() => mf.goBack());
         await esperar(mf);
       }
       return null;
     }
   };
   cbu = (await intentar('Datos del Plan', () =>
-    leerSubpantalla(mf, 'ContentPlaceHolder1_btnDatosPlan', /datos_plan\.aspx/i, leerCbu))) || '';
+    leerSubpantalla(mf, 'ContentPlaceHolder1_btnDatosPlan', /datos_plan\.aspx|SeguimientoDatosPlan/i, leerCbu))) || '';
   if (await mf.locator('#ContentPlaceHolder1_btnHisCBU').count()) {
     historialCbu = await intentar('Historial de CBU', () =>
-      leerSubpantalla(mf, 'ContentPlaceHolder1_btnHisCBU', /modifica_forma_pago\.aspx/i, leerHistorialCbu));
+      leerSubpantalla(mf, 'ContentPlaceHolder1_btnHisCBU', /modifica_forma_pago\.aspx|SeguimientoModificaFormaPago/i, leerHistorialCbu));
   }
   let hayOblig = false;
   for (const [id, tipo] of [['ContentPlaceHolder1_btnObligImp', 'Impositiva'], ['ContentPlaceHolder1_btnObligPrev', 'Previsional']]) {
     if (!(await mf.locator(`#${id}`).count())) continue;
     hayOblig = true;
     const r = await intentar(`Obligaciones ${tipo}s`, () =>
-      leerSubpantalla(mf, id, /^(?!.*nuevos_planes).*\.aspx/i, leerObligaciones));
+      leerSubpantalla(mf, id, /SeguimientoDetalleDeuda|^(?!.*nuevos_planes).*\.aspx/i, leerObligaciones));
     if (r) obligaciones.push(...r.map(o => ({ tipo, ...o })));
   }
   if (!hayOblig) obs.push('El detalle del plan no tiene boton de Obligaciones.');
@@ -386,7 +389,7 @@ async function leerPlan(mf, fila) {
   if (!cbu) obs.push('No pude leer el CBU declarado.');
 
   // Volver a la lista de presentaciones.
-  const volver = mf.locator('a[href*="seguimiento_presentacion.aspx"]').first();
+  const volver = mf.locator('a[href*="seguimiento_presentacion.aspx"], #ContentPlaceHolder1_btnVolver').first();
   if (await volver.count()) {
     await navegar(mf, volver, /seguimiento_presentacion\.aspx/i);
   } else {
