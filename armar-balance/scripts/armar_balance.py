@@ -346,6 +346,7 @@ if not filas_b:
 G25 = CFG.get("ganancias_2025") or {}
 RET = CFG.get("retenciones_ganancias") or {}
 PRES = CFG.get("prestamos") or {}
+ANTC = CFG.get("anticipos_ganancias") or {}  # si está, pisa lo que sale de los comprobantes de la carpeta Ganancias
 gan_f = f"DDJJ Ganancias 2025 (04-Balances y EECC/2026/Ganancias/{DDJJG})" if DDJJG else "DDJJ Ganancias del ejercicio anterior (no está en 04-Balances y EECC/2026/Ganancias)"
 ant_txt = (f"04-Balances y EECC/2026/Ganancias: {ANT_G['n_vep']} cuota(s) por VEP; {ANT_G['n_comp']} 'compensado'" if ANT_G else "")
 ant_obs = (f"Se excluyen las cuotas compensadas (${ANT_G['comp']:,.2f}) para no duplicar el crédito. Revisar qué cuotas vencen después del {CIERRE[:5]}" if ANT_G else "No hay comprobantes de anticipos en 04-Balances y EECC/2026/Ganancias")
@@ -372,7 +373,9 @@ PAT = [
          f"{RET.get('cantidad')} retenciones del {RET.get('desde')} al {RET.get('hasta')} (consulta del {RET.get('consulta')})" if RET else "",
          RET.get("obs", "") if RET else "Falta correr la consulta (config: retenciones_ganancias)"),
         ("d.7", "Anticipos Impuesto a las Ganancias", ant("d.7"), "SCT ARCA: anticipos del ejercicio MENOS los compensados (acuerdo 12/11)", 1,
-         ANT_G and ANT_G["vep"], ANT_G and date(2026, 11, 19), ant_txt, ant_obs),
+         ANTC.get("importe") if ANTC else (ANT_G and ANT_G["vep"]),
+         (ANTC.get("corte") and date.fromisoformat(ANTC["corte"])) if ANTC else (ANT_G and date(2026, 11, 19)),
+         ANTC.get("detalle", "") if ANTC else ant_txt, ANTC.get("obs", "") if ANTC else ant_obs),
     ]),
     ("e", "Bienes de Cambio", [
         ("e.1", "Mercadería de reventa", ant("e.1"), "Inventario al cierre (inventariador); costos validados con el cliente → 'Cuadro de stock' (hoja Ajustes)", 3, None, None, "", "Se completa desde el Cuadro de stock"),
