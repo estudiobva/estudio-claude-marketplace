@@ -73,6 +73,7 @@ def configurar(cuit, meses=None):
     SUELDOS_DIR = os.path.join(SOC_DIR, "02-Sueldos y F.931")
     if meses:
         MESES_AAAAMM = list(meses)
+    elegir_planes()
 
 # clase del papel mensual → concepto del EERR (el mismo que usa el Maestro en 'Compras imputadas')
 CLASE_A_EERR = {
@@ -347,19 +348,44 @@ if __name__ == "__main__":
     print(ncr_papel("202608"), ncr_papel("202609"))
 
 
-def _informe_planes():
-    """El INFORME_PLANES_FACILIDADES_AAAAMMDD*.xlsx más nuevo de 0 - ESTUDIO (planes-facilidades-arca)."""
-    fs = sorted(glob.glob(os.path.join(UNIDAD, "0 - ESTUDIO - 00000000000", "INFORME_PLANES_FACILIDADES_*.xlsx")))
-    fs = [f for f in fs if not os.path.basename(f).startswith("~$")]
-    return fs[-1] if fs else None
+def _informes_planes():
+    """Los INFORME_PLANES_FACILIDADES_AAAAMMDD*.xlsx de 0 - ESTUDIO (planes-facilidades-arca), del más nuevo al más viejo."""
+    fs = sorted(glob.glob(os.path.join(UNIDAD, "0 - ESTUDIO - 00000000000", "INFORME_PLANES_FACILIDADES_*.xlsx")), reverse=True)
+    return [f for f in fs if not os.path.basename(f).startswith("~$")]
 
 
-PLANES = _informe_planes()
-PLANES_FECHA = None
-if PLANES:
+def _fecha_informe(f):
     import re as _re
-    _m = _re.search(r"_(\d{8})", os.path.basename(PLANES))
-    PLANES_FECHA = _m and date(int(_m[1][:4]), int(_m[1][4:6]), int(_m[1][6:]))
+    m = _re.search(r"_(\d{8})", os.path.basename(f))
+    return m and date(int(m[1][:4]), int(m[1][4:6]), int(m[1][6:]))
+
+
+def _relevada(f, cuit):
+    """True si el informe trae a la sociedad relevada (hoja INFORME: Situación distinta de NO RELEVADA y con presentaciones leídas)."""
+    try:
+        wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
+        for r in wb["INFORME"].iter_rows(values_only=True):
+            if r and len(r) > 6 and str(r[2]) == cuit:
+                # el informe viejo (09/2026) ponía SIN PLANES VIGENTES a las que no pudo abrir: sin presentaciones = sin relevar
+                return bool(r[6]) and "NO RELEVADA" not in str(r[6]).upper() and r[3] not in (None, "")
+    except Exception:
+        return False
+    return False
+
+
+# Se eligen por sociedad en elegir_planes() (lo llama configurar): el informe más nuevo que la trae relevada.
+PLANES = PLANES_FECHA = None
+PLANES_SALTEADOS = []  # informes más nuevos en los que la sociedad no quedó relevada
+
+
+def elegir_planes():
+    global PLANES, PLANES_FECHA, PLANES_SALTEADOS
+    PLANES, PLANES_FECHA, PLANES_SALTEADOS = None, None, []
+    for f in _informes_planes():
+        if CUIT and _relevada(f, CUIT):
+            PLANES, PLANES_FECHA = f, _fecha_informe(f)
+            return
+        PLANES_SALTEADOS.append(os.path.basename(f))
 
 
 def planes():

@@ -397,7 +397,10 @@ PAT = [
          (f"{SIND[1]} - ZETTI - GASTOS VARIOS.xlsx, hoja Resumen: " + ", ".join(SIND[2])) if SIND[1] else "", "Referencia: lo pagado en el último mes con datos en T&S"),
         ("h.4", "Planes de facilidades de pago ARCA", ant("h.4"), "Mis Facilidades ARCA: capital pendiente, sin intereses futuros", 1, PLAN_PEND if PLAN_DET else None,
          fuentes.PLANES_FECHA if PLAN_DET else None, f"0 - ESTUDIO/{os.path.basename(fuentes.PLANES)}, hoja PLANES VIGENTES" if PLAN_DET else "",
-         ("; ".join(PLAN_DET) + ". Revisar desafectación de pagos") if PLAN_DET else (f"Sin planes vigentes en el informe {os.path.basename(fuentes.PLANES)}" if fuentes.PLANES else "No hay INFORME_PLANES_FACILIDADES en 0 - ESTUDIO")),
+         "; ".join(x for x in [
+             ("; ".join(PLAN_DET) + ". Revisar desafectación de pagos") if PLAN_DET else (f"Sin planes vigentes en el informe {os.path.basename(fuentes.PLANES)}" if fuentes.PLANES else "Ningún INFORME_PLANES_FACILIDADES de 0 - ESTUDIO trae la sociedad relevada"),
+             (f"No quedó relevada en {', '.join(fuentes.PLANES_SALTEADOS)}: se usa un informe anterior; volver a correr planes-facilidades-arca" if fuentes.PLANES_SALTEADOS and fuentes.PLANES else ""),
+         ] if x)),
     ]),
     ("i", "Deudas Fiscales", [
         ("i.1", "IIBB a pagar", ant("i.1"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, I1, CORTE_P, f"hoja {hj}, fila {ib_f}" if PS else "", ""),
