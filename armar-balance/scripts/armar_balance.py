@@ -25,6 +25,7 @@ CFG = json.load(open(CFGP, encoding="utf-8"))
 _C = date.fromisoformat(CFG.get("cierre", "2026-11-30"))
 _MES = [((_C.year * 12 + _C.month - 1 - k) // 12, (_C.year * 12 + _C.month - 1 - k) % 12 + 1) for k in range(11, -1, -1)]
 fuentes.configurar(CFG["cuit"], meses=[f"{y}{m:02d}" for y, m in _MES])
+fuentes.FCI_ALIAS = CFG.get("fci_alias") or [CFG["nombre"]]
 SOC = CFG["razon_social"]
 CORTO = CFG["nombre"]
 CUIT = fuentes.CUIT_FMT
@@ -338,7 +339,7 @@ filas_b = []
 for k, banco in enumerate(sorted(set(FCI_SALDOS) | set(fci25)), 1):
     sal = FCI_SALDOS.get(banco)
     filas_b.append((f"b.{k}", NOM_FCI.get(banco, f"FCI {banco.title()}"), fci25.get(banco), "Extracto del FCI al cierre (acuerdo 12/11); lo cruza la auditoría", 1,
-                    sal and r2(sal[0]), sal and d_(sal[1]), f"0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026/{sal[2]}, hoja Valorización Inversión" if sal else "",
+                    sal and r2(sal[0]), sal and d_(sal[1]), (f"0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026/{sal[2]}" + ("" if "(hoja " in sal[2] else ", hoja Valorización Inversión")) if sal else "",
                     "" if sal else "Sin reportes 2026 en DRIVE - FCI"))
 if not filas_b:
     filas_b = [("b.1", "Fondos comunes de inversión", None, "Extracto del FCI al cierre (acuerdo 12/11)", 1, None, None, "", "Sin reportes 2026 en DRIVE - FCI para esta sociedad")]

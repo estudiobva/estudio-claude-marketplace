@@ -307,12 +307,36 @@ def sindicatos_tys():
     return None, None, []
 
 
+FCI_ALIAS = []  # nombres de la sociedad en los reportes de FCI (armar_balance lo completa con el nombre del config)
+
+
+def _norm_nombre(x):
+    return _re.sub(r"\s+", " ", unicodedata.normalize("NFD", str(x)).encode("ascii", "ignore").decode()).strip().upper()
+
+
 def fci():
-    """Saldo (valorización) y rendimiento mensual de los FCI de la sociedad por banco."""
+    """Saldo (valorización) y rendimiento mensual de los FCI de la sociedad por banco.
+
+    La fila se busca por CUIT (con o sin guiones, texto o número) y, si el reporte no trae el CUIT, por el nombre
+    exacto de la sociedad (FCI_ALIAS). Si la sociedad no tiene fila en 'Valorización Inversión' pero sí una hoja propia
+    de movimientos, el saldo sale de esa hoja: cuotapartes iniciales + compras − ventas, por el valor de la cuotaparte del
+    reporte."""
     nombres_mes = {"ENERO": "01", "FEBRERO": "02", "MARZO": "03", "ABRIL": "04", "MAYO": "05", "JUNIO": "06",
                    "JULIO": "07", "AGOSTO": "08", "SEPTIEMBRE": "09", "OCTUBRE": "10", "NOVIEMBRE": "11", "DICIEMBRE": "12"}
+    alias = {_norm_nombre(a) for a in FCI_ALIAS if a}
     saldos, rend = {}, collections.defaultdict(float)
     archivos = []
+
+    def es_cuit(v):
+        return _re.sub(r"\D", "", str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)) == CUIT
+
+    def filas(ws):
+        rows = [r for r in ws.iter_rows(values_only=True) if r]
+        por_cuit = [r for r in rows if any(isinstance(v, (str, int, float)) and es_cuit(v) for v in r)]
+        if por_cuit or not alias:
+            return por_cuit
+        return [r for r in rows if any(isinstance(v, str) and _norm_nombre(v) in alias for v in r)]
+
     for f in sorted(glob.glob(os.path.join(FCI_DIR, "FONDOS *.xlsx"))):
         partes = os.path.basename(f).upper().split()
         banco = partes[1]
@@ -321,17 +345,34 @@ def fci():
             continue
         aaaamm = "2026" + mes
         wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
+        valor_cp, saldo_mes = None, None
         for ws in wb.worksheets:
-            for r in ws.iter_rows(values_only=True):
-                if not any(isinstance(v, str) and CUIT_FMT in v for v in r):
-                    continue
+            if "aloriz" in ws.title:
+                vals = collections.Counter(r[4] for r in ws.iter_rows(min_row=2, values_only=True)
+                                           if r and len(r) > 4 and isinstance(r[4], (int, float)))
+                valor_cp = vals.most_common(1)[0][0] if vals else None
+            if "aloriz" not in ws.title and "onsolid" not in ws.title:
+                continue
+            for r in filas(ws):
                 ult = [v for v in r if isinstance(v, (int, float))][-1]
                 if "aloriz" in ws.title:
-                    if banco not in saldos or saldos[banco][1] < aaaamm:
-                        saldos[banco] = (ult, aaaamm, os.path.basename(f))
-                elif "onsolid" in ws.title:
+                    saldo_mes = (ult, aaaamm, os.path.basename(f))
+                else:
                     rend[aaaamm] += ult
                     archivos.append(os.path.basename(f))
+        if saldo_mes is None and alias and valor_cp:
+            hoja = next((ws for ws in wb.worksheets if _norm_nombre(ws.title) in alias), None)
+            if hoja is not None:
+                cps, hay = 0.0, False
+                for r in hoja.iter_rows(values_only=True):
+                    if not r or len(r) < 3 or not isinstance(r[2], (int, float)):
+                        continue
+                    if r[0] is None or hasattr(r[0], "year"):
+                        cps += r[2]; hay = True
+                if hay:
+                    saldo_mes = (round(cps * valor_cp, 2), aaaamm, f"{os.path.basename(f)} (hoja {hoja.title}: {cps:,.2f} cuotapartes x {valor_cp})")
+        if saldo_mes and (banco not in saldos or saldos[banco][1] < aaaamm):
+            saldos[banco] = saldo_mes
     rend_meses = [rend.get(m) for m in MESES_AAAAMM]
     return saldos, rend_meses, sorted(set(archivos))
 
