@@ -117,6 +117,7 @@ def meses_eerr(nombre, hasta=HASTA, quitar=()):
 
 COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto(EERR)
 MATR, MATR_NOTAS = fuentes.matricula_tys()
+SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 FCI_SALDOS, FCI_REND, FCI_ARCH = fuentes.fci()
 SIND = fuentes.sindicatos_tys()
 PLAN_PEND, PLAN_DET, PLAN_INT = fuentes.planes()
@@ -148,6 +149,7 @@ LINEAS = [
     ("IIBB", "IIBB", PAPEL, 1, "", "gasto"),
     ("IVA Prorrateo", "IVA Prorrateo", PAPEL, 1, "", "gasto"),
     ("Sueldos y Cargas Sociales", "Sueldos y Cargas Sociales", F931, 1, "Faltan los F.931 de los últimos meses y la información de SETI", "gasto"),
+    ("SINDICATOS", "Sindicatos y obras sociales (FATFA, OSPF, ADEF)", TYS.replace("concepto COLEGIO", "conceptos FATFA, OSPF y ADEF"), 1, "Línea aparte de sueldos (F.931) y compras: boletas de FATFA, OSPF y ADEF pagadas por la farmacia (pedido 01/12)", "sind"),
     ("Matricula Colegio Farmaceuticos", "Matricula Colegio Farmaceuticos", TYS, 1, "Acuerdo 12/11: no sale del libro de compras", "matr"),
     ("CAMARA", "Cámara de Farmacias (cuota)", COMPRAS, 1, "Factura de la Cámara de Farmacias; antes el Maestro la imputaba a Matrícula", "gc"),
     ("Seguridad e Higiene", "Seguridad e Higiene", PAPEL, 1, "", "gasto"),
@@ -271,6 +273,10 @@ for e, n, f, fa, o, t in LINEAS:
         rr_linea(n, PLAN_INT, f, fa, o)
     elif t == "matr":
         rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(MATR)], f, fa, o)
+    elif t == "sind":
+        falta = fuentes.sind_faltantes([k for k in fuentes.SIND_CLAVES if any(SIND_POR[k][:HASTA])])
+        o2 = o + (". Sin pagos en T&S en el ejercicio: " + ", ".join(falta) if falta else "")
+        rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(SINDM)], f, fa, o2)
     elif t == "amort":
         rr_linea(n, None, f, fa, o, formula_total=None)  # total se completa abajo (Anexo 1)
         AMORT_ROW = fila - 1
@@ -394,8 +400,9 @@ PAT = [
         ("h.2", "Cargas sociales a pagar (F.931 del último mes)", ant("h.2"), "F.931 de noviembre (aportes + contribuciones + ART)", 1,
          F931_ULT[1] and round(F931_ULT[1]["a_pagar"], 2), F931_ULT[0] and d_(F931_ULT[0]),
          f"02-Sueldos y F.931/2026/{F931_ULT[1]['archivo']}: 301 + 302 + 351 + 352 + 312" if F931_ULT[1] else "", f"Último F.931 en la unidad: {F931_ULT[0]}"),
-        ("h.3", "Sindicatos y obras sociales a pagar", ant("h.3"), "SETI (FATFA, OSPF, ADEF del último mes)", 2, SIND[0], SIND[1] and d_(SIND[1]),
-         (f"{SIND[1]} - ZETTI - GASTOS VARIOS.xlsx, hoja Resumen: " + ", ".join(SIND[2])) if SIND[1] else "", "Referencia: lo pagado en el último mes con datos en T&S"),
+        ("h.3", "Sindicatos y obras sociales a pagar", ant("h.3"), "T&S: último pago de cada concepto (FATFA, OSPF, ADEF)", 2, SIND[0], SIND[1] and d_(SIND[1]),
+         ("ZETTI - GASTOS VARIOS.xlsx, hoja Resumen: " + "; ".join(SIND[2])) if SIND[1] else "",
+         "Referencia: el último pago de cada concepto en T&S; el corte es el mes más viejo usado" + ("; sin pagos en T&S de " + ", ".join(fuentes.sind_faltantes([d.split()[0] for d in SIND[2]])) if fuentes.sind_faltantes([d.split()[0] for d in SIND[2]]) else "")),
         ("h.4", "Planes de facilidades de pago ARCA", ant("h.4"), "Mis Facilidades ARCA: capital pendiente, sin intereses futuros", 1, PLAN_PEND if PLAN_DET else None,
          fuentes.PLANES_FECHA if PLAN_DET else None, f"0 - ESTUDIO/{os.path.basename(fuentes.PLANES)}, hoja PLANES VIGENTES" if PLAN_DET else "",
          "; ".join(x for x in [
@@ -546,7 +553,7 @@ PCT_DEFECTO = {
     "Impuesto a los Ingresos Brutos": (0, 1, 0), "Impuestos, tasas y contribuciones": (1, 0, 0), "Intereses": (0, 0, 1),
     "IVA Crédito Fiscal no computable": (0, 1, 0), "Residuos patogénicos": (0, 1, 0),
     "Servicios de luz, gas, teléfono, internet": (0.3, 0.7, 0), "Servicios de vigilancia": (1, 0, 0),
-    "Servicios varios": (0.7, 0.3, 0), "Sueldos y cargas sociales": (0, 1, 0), "Amortizaciones de bienes de uso": (1, 0, 0),
+    "Servicios varios": (0.7, 0.3, 0), "Sueldos y cargas sociales": (0, 1, 0), "Sindicatos y obras sociales": (0, 1, 0), "Amortizaciones de bienes de uso": (1, 0, 0),
 }
 A2C = COMP.get("anexo2", {})
 _cuentas = list(PCT_DEFECTO) + [c for c in A2C if c not in PCT_DEFECTO]
@@ -555,6 +562,7 @@ MAPA = {
     "IIBB": "Impuesto a los Ingresos Brutos",
     "IVA Prorrateo": "IVA Crédito Fiscal no computable",
     "Sueldos y Cargas Sociales": "Sueldos y cargas sociales",
+    "Sindicatos y obras sociales (FATFA, OSPF, ADEF)": "Sindicatos y obras sociales",
     "Matricula Colegio Farmaceuticos": ("Impuestos, tasas y contribuciones", "A definir con el socio a cargo"),
     "Seguridad e Higiene": "Impuestos, tasas y contribuciones",
     "Publicidad": ("Impuestos, tasas y contribuciones", "PyP es tasa; publicidad comprada ¿va a Servicios varios?"),
@@ -601,7 +609,7 @@ encabezado(cl, 5, ["Línea del Resumen de Resultados", "Cuenta del Anexo 2", "To
                    "Cuenta del Anexo 2", f"Adm. {A_ANT}", f"Comerc. {A_ANT}", f"Financ. {A_ANT}", f"Total {A_ANT}", "% Adm.", "% Com.", "% Fin."])
 r = 6
 for e, n, f, fa, o, t in LINEAS:
-    if t not in ("gasto", "gc", "matr", "planes", "amort"):
+    if t not in ("gasto", "gc", "matr", "sind", "planes", "amort"):
         continue
     m = MAPA.get(n, "")
     obs = ""
@@ -999,6 +1007,8 @@ r += 2
 og.cell(r, 1, "3. Otras fuentes").font = B
 r += 1
 og.cell(r, 1, "Matrícula Colegio (T&S): " + "; ".join(MATR_NOTAS))
+r += 1
+og.cell(r, 1, "Sindicatos y obras sociales (T&S): " + ("; ".join(SIND_NOTAS) or "sin pagos de FATFA, OSPF ni ADEF"))
 r += 1
 og.cell(r, 1, "FCI (rendimiento y saldos): " + ", ".join(FCI_ARCH))
 r += 1

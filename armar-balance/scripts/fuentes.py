@@ -289,22 +289,57 @@ def matricula_tys():
     return out, notas
 
 
-def sindicatos_tys():
-    """Último mes con pagos a FATFA/OSPF/ADEF en T&S (referencia de deuda sindical mensual)."""
-    for m in reversed(MESES_AAAAMM):
+SIND_CLAVES = ("FATFA", "OSPF", "ADEF")
+
+
+def _sind_concepto(nombre):
+    n = nombre.upper()
+    return next((k for k in SIND_CLAVES if k in n), None)
+
+
+def sindicatos_mes():
+    """FATFA, OSPF y ADEF pagados por mes (Gastos Varios de Zetti, hoja Resumen).
+    Devuelve (total por mes [12], {concepto: [12]}, notas). Van en su propia línea del Balance:
+    no están en el F.931 (sueldos) ni en el libro de compras."""
+    tot, por, notas = [None] * len(MESES_AAAAMM), {k: [None] * len(MESES_AAAAMM) for k in SIND_CLAVES}, []
+    for i, m in enumerate(MESES_AAAAMM):
         base = _mes_dir(m)
         f = os.path.join(base, f"{m} - ZETTI - GASTOS VARIOS.xlsx") if base else ""
         if not f or not os.path.exists(f):
             continue
         wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
-        tot, det = 0.0, []
+        t = 0.0
         for r in wb["Resumen"].iter_rows(values_only=True):
-            if r and isinstance(r[0], str) and any(k in r[0].upper() for k in ("FATFA", "OSPF", "ADEF")) and isinstance(r[3], (int, float)):
-                tot += r[3]
-                det.append(r[0].strip())
-        if tot:
-            return tot, m, det
-    return None, None, []
+            k = _sind_concepto(r[0]) if r and isinstance(r[0], str) else None
+            if k and len(r) > 3 and isinstance(r[3], (int, float)):
+                por[k][i] = (por[k][i] or 0) + r[3]
+                t += r[3]
+                notas.append(f"{m}: {r[0].strip()} {r[3]:,.2f}")
+        tot[i] = t
+    return tot, por, notas
+
+
+def sind_faltantes(presentes):
+    """Lo que falta de lo esperable: OSPF siempre, y un sindicato (FATFA o ADEF, según la sociedad)."""
+    f = [] if "OSPF" in presentes else ["OSPF"]
+    if "FATFA" not in presentes and "ADEF" not in presentes:
+        f.append("FATFA o ADEF")
+    return f
+
+
+def sindicatos_tys():
+    """Deuda sindical de referencia: el último pago de CADA concepto (FATFA, OSPF, ADEF) en T&S.
+    Antes se tomaba solo el último mes con alguno y se perdía el concepto que ese mes no tenía.
+    Devuelve (total, mes más viejo usado = corte, detalle por concepto)."""
+    _, por, _ = sindicatos_mes()
+    tot, meses, det = 0.0, [], []
+    for k in SIND_CLAVES:
+        ult = next(((MESES_AAAAMM[i], v) for i, v in reversed(list(enumerate(por[k]))) if v), None)
+        if ult:
+            tot += ult[1]
+            meses.append(ult[0])
+            det.append(f"{k} {ult[0][4:]}/{ult[0][:4]} {ult[1]:,.2f}")
+    return (tot or None), (min(meses) if meses else None), det
 
 
 FCI_ALIAS = []  # nombres de la sociedad en los reportes de FCI (armar_balance lo completa con el nombre del config)
