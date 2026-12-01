@@ -36,7 +36,10 @@ En Mac es `python3`.
 | `--reemplazar` | Pisa filas que ya tienen datos (por defecto las saltea y avisa). |
 
 El Excel tiene que estar **cerrado**. El script solo escribe C, D, E, F, G, I, J y K de la fila
-del mes (8 + mes); las fórmulas (H TOTAL, L FINAL, totales y cuadro de abajo) no se tocan.
+del mes, que busca por la fecha de la columna B: sirve para cuadros por año calendario (enero en la
+fila 9) y por ejercicio (por ejemplo 12/2025 a 11/2026, con diciembre en la fila 9; los PDF de
+diciembre están en la carpeta 2025, así que se corre una vez por carpeta). Si el cuadro no está en la
+carpeta del año, lo busca en `02-Sueldos y F.931`; las fórmulas (H TOTAL, L FINAL, totales y cuadro de abajo) no se tocan.
 Controla que el período del PDF coincida con el del nombre y que la fila sea de ese mes, y
 avisa si el CUIT del F931 no es el de la celda F3.
 
