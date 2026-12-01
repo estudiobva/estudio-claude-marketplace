@@ -24,7 +24,7 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && python scripts/generar_lote.py
 | Argumento | Para qué |
 |---|---|
 | `<config>` | Nombre del archivo de config sin `.json` (ej. `sanar-1`). Sin nombres: todas las de la carpeta de configs. |
-| `--destino=` | Carpeta de salida, con todos los Balances juntos. Default: `EERR 2026/Cierre MM-AAAA` según el cierre de cada sociedad (pisa el Balance de la sociedad). **Primero generar en una carpeta de prueba** y validar; copiar a la unidad solo si el usuario lo pide. |
+| `--destino=` | Carpeta de salida, con todos los Balances juntos. Default: `EERR 2026/Cierre MM-AAAA` según el cierre de cada sociedad (pisa el Balance de la sociedad). **Primero generar en una carpeta de prueba** y validar; copiar a la unidad solo si el usuario lo pide. Antes de pisar Balances en la unidad, copiar los actuales a `EERR 2026/Respaldos/AAAA-MM-DD HH.MM` (fecha y hora del respaldo, sin otra palabra); nunca crear carpetas de respaldo sueltas en `EERR 2026`. |
 | `--eerr-dir=` | De dónde lee los EERR. Default: `EERR 2026/EECC anterior`. Usar una carpeta con EERR calculados cuando Excel no recalcula (ver abajo). |
 | `--config-dir=` | Carpeta de configs (default: `EERR 2026/Config Balance`). |
 
