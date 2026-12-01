@@ -1,0 +1,10 @@
+{
+  "name": "f931-sueldos",
+  "version": "1.0.0",
+  "description": "Vuelca los F.931 en el cuadro de sueldos de la sociedad.",
+  "private": true,
+  "license": "UNLICENSED",
+  "scripts": {
+    "cargar": "python scripts/f931-sueldos.py"
+  }
+}

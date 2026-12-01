@@ -136,6 +136,12 @@
       "category": "contabilidad"
     },
     {
+      "name": "f931-sueldos",
+      "source": "./f931-sueldos",
+      "description": "Completa el cuadro de sueldos de la sociedad con los F.931 en PDF: contribuciones sin restar retenciones y L.R.T. total a pagar.",
+      "category": "contabilidad"
+    },
+    {
       "name": "armado-eerr",
       "source": "./armado-eerr",
       "description": "Arma y actualiza los EERR mensuales de las sociedades desde el Portal IVA (compras imputadas con el Maestro de Proveedores), la DJ de ARBA, el F.931 y el papel de trabajo; completa solo lo vacío y crea el EERR del ejercicio nuevo.",
