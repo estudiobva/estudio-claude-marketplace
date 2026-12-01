@@ -8,7 +8,7 @@ description: "Arma el libro de Balance (EECC) prototipo de una o varias sociedad
 Tres piezas, en este orden:
 
 1. **Config por sociedad** (`EERR 2026/Config Balance/<sociedad>.json` en la unidad): nombre, CUIT, cierre y el **comparativo** del balance anterior. Los configs viven en la unidad, no en el plugin (tienen datos de clientes y el repo es público). Otra carpeta: `BALANCE_CONFIG_DIR` en `~/.fisco-ar/.env` o `--config-dir=`.
-2. **Generador** (`scripts/generar_lote.py` → `scripts/armar_balance.py`): lee el EERR del ejercicio y las fuentes y escribe `EERR 2026/BALANCE DD-MM-AAAA - <sociedad> - PROTOTIPO.xlsx`.
+2. **Generador** (`scripts/generar_lote.py` → `scripts/armar_balance.py`): lee el EERR del ejercicio y las fuentes y escribe `EERR 2026/Cierre MM-AAAA/BALANCE DD-MM-AAAA - <sociedad> - PROTOTIPO.xlsx`: una carpeta por fecha de cierre (`Cierre 11-2026`, `Cierre 12-2026`…), con el mes primero para que se ordenen por fecha (desde la 0.5.3; antes iban sueltos en `EERR 2026`).
 3. **Comparativo**: si el config no lo tiene, se baja el balance anterior de PUB (`scripts/pub-descarga.js`) y se transcribe (ver `transcribir-comparativo.md`).
 
 En Mac usar `python3` (o el `BVA_PYTHON` del `.env`). Antes de la primera corrida: `pip install -r requirements.txt` y `npm install` + `npx playwright install chromium` en la carpeta del plugin.
@@ -24,7 +24,7 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && python scripts/generar_lote.py
 | Argumento | Para qué |
 |---|---|
 | `<config>` | Nombre del archivo de config sin `.json` (ej. `sanar-1`). Sin nombres: todas las de la carpeta de configs. |
-| `--destino=` | Carpeta de salida. Default: `EERR 2026` (pisa el Balance de la sociedad). **Primero generar en una carpeta de prueba** y validar; copiar a la unidad solo si el usuario lo pide. |
+| `--destino=` | Carpeta de salida, con todos los Balances juntos. Default: `EERR 2026/Cierre MM-AAAA` según el cierre de cada sociedad (pisa el Balance de la sociedad). **Primero generar en una carpeta de prueba** y validar; copiar a la unidad solo si el usuario lo pide. |
 | `--eerr-dir=` | De dónde lee los EERR. Default: `EERR 2026/EECC anterior`. Usar una carpeta con EERR calculados cuando Excel no recalcula (ver abajo). |
 | `--config-dir=` | Carpeta de configs (default: `EERR 2026/Config Balance`). |
 

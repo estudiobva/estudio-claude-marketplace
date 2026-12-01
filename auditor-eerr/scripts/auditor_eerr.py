@@ -1806,7 +1806,9 @@ def main():
     hasta = a.get('hasta') or hasta_default()
     balance = 'balance' in a
     simular = 'simular' in a or balance      # el balance nunca se pisa en la unidad: la copia auditada va a simulacion/
-    if balance: archivos = sorted(f for f in glob.glob(f"{_EERR_BASE}/BALANCE *.xlsx") if not os.path.basename(f).startswith('~$'))
+    # Balances: en EERR 2026/Cierre MM-AAAA (desde armar-balance 0.5.3) o sueltos en EERR 2026 (antes)
+    if balance: archivos = sorted(f for f in glob.glob(f"{_EERR_BASE}/BALANCE *.xlsx") + glob.glob(f"{_EERR_BASE}/Cierre */BALANCE *.xlsx")
+                                  if not os.path.basename(f).startswith('~$'))
     else: archivos = sorted(f for f in glob.glob(f"{EERR_DIR}/EERR *.xlsx") if not os.path.basename(f).startswith('~$'))
     if 'nombre' in a:
         q = norm(a['nombre'])
