@@ -14,7 +14,7 @@ G:\Unidades compartidas\BVA - Sociedades Farmaceuticas\<n> - <Sociedad> - <CUIT>
     202601-F931-DDJJ-<Sociedad>.pdf ... 202612-F931-DDJJ-<Sociedad>.pdf
 ```
 
-Los nombres que dicta el equipo se abrevian ("Berazategui" es la carpeta "Sol Berazategui"):
+Los nombres que dicta el equipo se abrevian (sin el prefijo de la sociedad):
 buscá la carpeta que coincide y, si hay más de una, preguntá antes de cargar.
 
 ## Cómo correrlo
@@ -57,8 +57,8 @@ avisa si el CUIT del F931 no es el de la celda F3.
 ("Retenciones S.S." / "Retenciones O.S."): en ese caso la sección VIII y "Contribuciones ... a
 pagar" vienen netas. El cuadro lleva la contribución completa, así que va el **Subtotal**.
 
-**L.R.T.** El 312 de la sección VIII puede venir menor que el total a pagar (ej. Sol
-Berazategui 02/2026: VIII 183.004,77 vs total a pagar 258.340,83, sin retenciones). Se carga
+**L.R.T.** El 312 de la sección VIII puede venir menor que el total a pagar (ej. una sociedad
+en 02/2026: VIII 183.004,77 vs total a pagar 258.340,83, sin retenciones). Se carga
 el **total a pagar** de la sección VI.
 
 **Rectificativas con la sección VIII en cero.** No generan ingreso, solo corrigen. 301/302 =

@@ -40,5 +40,5 @@ No pisa filas con datos salvo `--reemplazar`. El Excel tiene que estar cerrado.
 
 Rectificativas con la sección VIII en cero: 301/302 = a3 a pagar y 028 = S.C.V.O. a Pagar.
 
-Probado contra los cuadros 2026 ya cargados de Sanar 1, Sol Berazategui, Sanar 10 (enero a
-octubre) y Bernal (julio a octubre): da igual al peso.
+Probado contra cuadros 2026 ya cargados de cuatro sociedades (enero a octubre, y julio a octubre
+en una): da igual al peso.
