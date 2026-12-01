@@ -1,7 +1,7 @@
 {
   "name": "f931-sueldos",
   "description": "Completa el cuadro de sueldos de la sociedad (AAAA00-Sueldos-<Sociedad>.xlsx) con los F.931 en PDF de la carpeta 02-Sueldos y F.931: 301, 302, 351/352 sin restar retenciones, L.R.T. total a pagar, nómina, Remun. con ART y 028. No entra a ARCA.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": { "name": "Estudio BVA", "email": "joaquin@estudiobva.com" },
   "repository": "https://github.com/estudiobva/estudio-claude-marketplace",
   "keywords": ["f931", "931", "sueldos", "cargas sociales", "aportes", "contribuciones", "lrt", "seguro de vida", "argentina"]

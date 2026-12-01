@@ -159,6 +159,12 @@ def main():
     if not xls:
         cand = [f for f in glob.glob(os.path.join(a.carpeta, "*Sueldos*.xlsx"))
                 if not os.path.basename(f).startswith("~$")]
+        if not cand:  # algunos cuadros estan en "02-Sueldos y F.931", fuera de la carpeta del año
+            padre = os.path.dirname(os.path.normpath(a.carpeta))
+            cand = [f for f in glob.glob(os.path.join(padre, "*Sueldos*.xlsx"))
+                    if not os.path.basename(f).startswith("~$")]
+            if len(cand) == 1:
+                print(f"  ! cuadro fuera de la carpeta del año: {cand[0]}")
         if len(cand) != 1:
             sys.exit(f"No pude elegir el cuadro de sueldos ({len(cand)} candidatos): pasalo con --excel")
         xls = cand[0]
@@ -167,12 +173,21 @@ def main():
     cuit_xls = re.sub(r"\D", "", str(ws["F3"].value or ""))
     if cuit_xls and {re.sub(r"\D", "", c) for c in cuits} != {cuit_xls}:
         print(f"  ! el CUIT del cuadro (F3 = {str(ws['F3'].value).strip()}) no coincide con el del F931")
+    # La fila del mes se busca por la fecha de la columna B: hay cuadros por año calendario
+    # (enero en la fila 9) y por ejercicio (por ejemplo 12/2025 a 11/2026, con diciembre en la 9).
+    por_fecha = {}
+    for r in range(9, 21):
+        b = ws[f"B{r}"].value
+        if hasattr(b, "year"):
+            por_fecha[b.year * 100 + b.month] = r
     cargados, salteados = [], []
     for p, d in datos.items():
-        fila = 8 + p % 100
-        b = ws[f"B{fila}"].value
-        if hasattr(b, "month") and b.month != p % 100:
-            sys.exit(f"La fila {fila} del cuadro es {b:%m/%Y} y no {p}: revisar el template.")
+        if por_fecha:
+            if p not in por_fecha:
+                sys.exit(f"El cuadro no tiene una fila para {p} (columna B, filas 9 a 20): revisar el template.")
+            fila = por_fecha[p]
+        else:
+            fila = 8 + p % 100
         if not a.reemplazar and any(ws[f"{c}{fila}"].value not in (None, "") for c, _ in COLS):
             salteados.append(p)
             continue
