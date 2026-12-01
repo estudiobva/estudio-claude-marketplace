@@ -3,7 +3,9 @@ Uso: python validar.py <carpeta o archivo BALANCE ...xlsx>   (requiere: pip inst
 import sys, glob, os, openpyxl
 from pycel import ExcelCompiler
 _a = sys.argv[1]
-_fs = [_a] if _a.lower().endswith(".xlsx") else glob.glob(os.path.join(_a, "BALANCE *.xlsx"))
+# una carpeta de Balances, o EERR 2026 entera (busca también en las carpetas "Cierre MM-AAAA"; nunca en los respaldos)
+_fs = [_a] if _a.lower().endswith(".xlsx") else [f for f in glob.glob(os.path.join(_a, "**", "BALANCE *.xlsx"), recursive=True)
+                                                 if "respaldo" not in os.path.relpath(f, _a).lower()]
 for f in sorted(x for x in _fs if not os.path.basename(x).startswith("~$")):
     x = ExcelCompiler(filename=f)
     def ev(r):
