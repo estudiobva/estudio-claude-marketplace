@@ -7,7 +7,7 @@ Todo se lee de la unidad compartida, sin escribir nada.
 - FCI: valorización y rendimiento de 0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026.
 """
 import collections
-from datetime import date
+from datetime import date, timedelta
 import glob
 import os
 import unicodedata
@@ -565,35 +565,73 @@ def _relevada(f, cuit):
 
 
 # Se eligen por sociedad en elegir_planes() (lo llama configurar): el informe más nuevo que la trae relevada.
-PLANES = PLANES_FECHA = None
+PLANES = PLANES_FECHA = PLANES_CORTE = None
 PLANES_SALTEADOS = []  # informes más nuevos en los que la sociedad no quedó relevada
 
 
 def elegir_planes():
-    global PLANES, PLANES_FECHA, PLANES_SALTEADOS
-    PLANES, PLANES_FECHA, PLANES_SALTEADOS = None, None, []
-    for f in _informes_planes():
+    """Informe para el SALDO de los planes: el más cercano posterior al cierre del ejercicio entre los que traen la
+    sociedad relevada (un ejercicio cerrado el 31/07 usa el de 09/2026, no el de 11/2026, que ya no tiene los planes
+    cancelados en el medio); si ninguno es posterior al cierre, el más nuevo."""
+    global PLANES, PLANES_FECHA, PLANES_SALTEADOS, PLANES_CORTE
+    PLANES, PLANES_FECHA, PLANES_SALTEADOS, PLANES_CORTE = None, None, [], None
+    relevados = []
+    for f in _informes_planes():  # del más nuevo al más viejo
         if CUIT and _relevada(f, CUIT):
-            PLANES, PLANES_FECHA = f, _fecha_informe(f)
-            return
-        PLANES_SALTEADOS.append(os.path.basename(f))
+            relevados.append(f)
+        elif not relevados:
+            PLANES_SALTEADOS.append(os.path.basename(f))
+    if not relevados:
+        return
+    cierre = int(MESES_AAAAMM[-1])
+    despues = [f for f in relevados if _fecha_informe(f) and int(_fecha_informe(f).strftime("%Y%m")) >= cierre]
+    PLANES = despues[-1] if despues else relevados[0]
+    PLANES_FECHA = _fecha_informe(PLANES)
+    y, m = int(MESES_AAAAMM[-1][:4]), int(MESES_AAAAMM[-1][4:])
+    PLANES_CORTE = min(PLANES_FECHA, date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1)) if PLANES_FECHA else None
+    if PLANES != relevados[0]:
+        PLANES_SALTEADOS = []  # no es que falte en el más nuevo: se eligió el más cercano al cierre
+
+
+def _relevados():
+    return [f for f in _informes_planes() if CUIT and _relevada(f, CUIT)]
 
 
 def planes():
-    """Planes de facilidades ARCA: capital pendiente (sin intereses futuros) e intereses pagados por mes."""
+    """Planes de facilidades ARCA: capital pendiente (sin intereses futuros) del informe elegido e intereses pagados
+    por mes juntando las cuotas pagadas de TODOS los informes que traen la sociedad (sin repetir plan y cuota), para
+    no perder los planes que se cancelaron entre un informe y otro."""
     if not PLANES:
         return 0.0, [], [None] * len(MESES_AAAAMM)
     wb = openpyxl.load_workbook(PLANES, read_only=True, data_only=True)
-    pend, det, planes_ids = 0.0, [], set()
-    for r in wb["PLANES VIGENTES"].iter_rows(values_only=True):
-        if r and str(r[1]) == CUIT:
-            pend += r[13] or 0
-            planes_ids.add(r[2])
-            det.append(f"{r[2]} ({str(r[4])[:22]}…): {(r[13] or 0):,.2f}")
-    inter = collections.defaultdict(float)
-    for r in wb["DETALLE CUOTAS"].iter_rows(values_only=True):
-        if r and r[1] in planes_ids and r[6] == "Pagada" and hasattr(r[7], "strftime"):
-            inter[r[7].strftime("%Y%m")] += (r[4] or 0) - (r[3] or 0)
+    pend, det = 0.0, []
+    y, m = int(MESES_AAAAMM[-1][:4]), int(MESES_AAAAMM[-1][4:])
+    cierre = date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
+    if PLANES_FECHA and PLANES_FECHA > cierre:
+        # informe posterior al cierre: saldo AL CIERRE = capital de las cuotas no pagadas a esa fecha,
+        # solo de los planes presentados hasta el cierre
+        vig = {r[2]: r for r in wb["PLANES VIGENTES"].iter_rows(values_only=True)
+               if r and str(r[1]) == CUIT and hasattr(r[3], "date") and r[3].date() <= cierre}
+        cap = collections.defaultdict(float)
+        for r in wb["DETALLE CUOTAS"].iter_rows(values_only=True):
+            if r and r[1] in vig and not (r[6] == "Pagada" and hasattr(r[7], "date") and r[7].date() <= cierre):
+                cap[r[1]] += r[3] or 0
+        for k, r in vig.items():
+            pend += cap[k]
+            det.append(f"{k} ({str(r[4])[:22]}…): {cap[k]:,.2f} al {cierre:%d/%m/%Y}")
+    else:
+        for r in wb["PLANES VIGENTES"].iter_rows(values_only=True):
+            if r and str(r[1]) == CUIT:
+                pend += r[13] or 0
+                det.append(f"{r[2]} ({str(r[4])[:22]}…): {(r[13] or 0):,.2f}")
+    inter, vistas = collections.defaultdict(float), set()
+    for f in _relevados():  # del más nuevo al más viejo: si una cuota está en dos informes, vale la del más nuevo
+        w = openpyxl.load_workbook(f, read_only=True, data_only=True)
+        ids = {r[2] for r in w["PLANES VIGENTES"].iter_rows(values_only=True) if r and str(r[1]) == CUIT}
+        for r in w["DETALLE CUOTAS"].iter_rows(values_only=True):
+            if r and r[1] in ids and r[6] == "Pagada" and hasattr(r[7], "strftime") and (r[1], str(r[2])) not in vistas:
+                vistas.add((r[1], str(r[2])))
+                inter[r[7].strftime("%Y%m")] += (r[4] or 0) - (r[3] or 0)
     return pend, det, [inter.get(m) for m in MESES_AAAAMM]
 
 
