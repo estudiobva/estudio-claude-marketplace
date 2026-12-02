@@ -16,7 +16,10 @@ def leer(ruta):
       c301=g(r'301 - Aportes de Seguridad Social\s+'+N), c302=g(r'302 - Aportes de Obra Social\s+'+N),
       c351=g(r'351 - Contribuciones de Seguridad Social\s+'+N), c352=g(r'352 - Contribuciones de Obra Social\s+'+N),
       c312=g(r'312 - L\.R\.T\.\s+'+N), c028=g(r'028 - Seguro Colectivo de Vida Obligatorio\s+'+N),
-      costo_emision=g(r'Costo Emisi[oó]n:\s*'+N), fuente='VIII')
+      costo_emision=g(r'Costo Emisi[oó]n:\s*'+N), fuente='VIII',
+      # contribuciones ANTES de retenciones (secciones I y II), criterio del 01/12/2026 (f931-sueldos)
+      sub351=g(r'Subtotal contribuciones S\.S\.\s+'+N), sub352=g(r'Subtotal contribuciones O\.S\.\s+'+N),
+      ret_ss=g(r'Retenciones S\.S\.\s+'+N), ret_os=g(r'Retenciones O\.S\.\s+'+N))
     viii=[d[k] for k in ('c301','c302','c351','c352','c312','c028')]
     if rect>0 and all((v or 0)==0 for v in viii):
         d.update(c301=g(r'a3 - Aportes S\.S\. a pagar\s+'+N), c302=g(r'a3 - Aportes O\.S\. a pagar\s+'+N),
