@@ -1,8 +1,8 @@
 """Lectura de las fuentes acordadas el 12/11/2026 para el Balance (cualquier sociedad: llamar a configurar(cuit) antes).
 
 Todo se lee de la unidad compartida, sin escribir nada.
-- Gastos: papel de trabajo MENSUAL (hoja 'compras portal iva', columna PROVEEDORES) cuando el mes
-  está clasificado; si no, las compras imputadas con el Maestro (hoja del EERR 2026).
+- Gastos y CMV: papel de trabajo MENSUAL, hoja 'Compras portal iva', reclasificada desde cero con el Maestro de
+  Proveedores por CUIT (01/12/2026); meses sin papel: las compras imputadas con el Maestro (hoja del EERR 2026).
 - Matrícula Colegio: Zetti T&S Gastos Varios (AAAAMM - ZETTI - GASTOS VARIOS.xlsx, hoja Resumen).
 - FCI: valorización y rendimiento de 0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026.
 """
@@ -135,64 +135,116 @@ def _papel_mes(aaaamm):
     return ps[0] if ps else None
 
 
+# Cuenta del Maestro de Proveedores -> línea del EERR (la misma tabla que armado-eerr, acordada el 01/10/2026)
+CUENTA_A_EERR = {
+    "CMV": "CMV", "AGUA": "Agua", "GAS": "Metrogas", "LUZ": "Edesur",
+    "GASTOS BANCARIOS": "Gastos Bancarios", "INTERESES PAGADOS": "Intereses de Prestamos",
+    "TARJETA DE CREDITO": "GASTOS DE TARJETAS", "GASTOS DE TARJETAS": "GASTOS DE TARJETAS", "ALQUILERES": "ALQUILERES",
+    "GASTOS DE COMERCIALIZACION": "GASTOS DE COMERCIALIZACION",
+    "COMISION MERCADO LIBRE": "COMISIONES DE MERCADO LIBRE", "VENTA ON LINE": "COMISIONES DE MERCADO LIBRE",
+    "MANTEN. ESTRUCTURA": "GASTOS DE MANTENIMIENTO", "MANTEN. RODADOS": "GASTOS DE MANTENIMIENTO",
+    "GASTOS DE MANTENIMIENTO": "GASTOS DE MANTENIMIENTO", "MANTEN. EQ. DE COMPUTACION": "GASTOS DE MANTENIMIENTO BS . USO",
+    "GASTOS DE SISTEMAS": "GASTOS DE SISTEMAS", "SERVICIOS DE INFORMATICA": "GASTOS DE SISTEMAS",
+    "GASTOS DE TRANSPORTE": "GASTOS DE TRANSPORTE", "GASTOS DE MENSAJERIA, MOVILIDAD, VIATICOS": "GASTOS DE TRANSPORTE",
+    "GASTOS VARIOS": "GASTOS VARIOS", "ARCHIVO": "GASTOS VARIOS", "GASTOS DE ADMINISTRACION": "GASTOS VARIOS", "A DEFINIR": "GASTOS VARIOS",
+    "HONORARIOS POR SERVICIOS": "HONORARIOS POR SERVICIOS", "IMPRENTA Y LIBRERIA": "IMPRENTA Y PAPELERIA", "PAPELERA": "IMPRENTA Y PAPELERIA",
+    "LIMPIEZA": "GASTOS DE LIMPIEZA", "INTERNET / TELEFONIA": "INTERNET/TELEFONIA", "REFRIGERIO": "REFRIGERIO",
+    "GASTOS DE REPRESENTACION - VIAJE": "GASTOS DE REPRESENTACION", "GASTOS DE REPRESENTACION - EVENTOS": "GASTOS DE REPRESENTACION",
+    "GASTOS DE REPRESENTACION - ALOJAMIENTO": "GASTOS DE REPRESENTACION", "REGALOS EMPRESARIALES": "GASTOS DE REPRESENTACION",
+    "RESIDUOS PATOGENICOS": "RESIDUOS PATOGENICOS", "SEGURIDAD": "SEGURIDAD", "GASTOS FINANCIEROS": "SERVICIOS FINANCIEROS",
+    "SEGUROS": "SEGUROS", "GASTOS MEDICOS": "SERVICIOS MEDICOS", "SERVICIOS DE EMERGENCIAS Y TRASLADOS": "SERVICIOS MEDICOS",
+    "UNIFORMES": "UNIFORMES",
+    # publicidad comprada (cartelería, folletos): línea propia; la tasa de Publicidad y Propaganda sale de las boletas
+    "PUBLICIDAD - CARTELERIA": "PUBLICIDAD COMPRAS", "PUBLICIDAD - FOLLETOS": "PUBLICIDAD COMPRAS",
+    # la Cámara Argentina de Farmacias (cuota) tiene su propia línea en el Balance
+    "COMISIONES OBRA SOCIAL": "CAMARA", "MATRICULA COLEGIO FARMACEUTICOS": "CAMARA",
+}
+EXCL_BLOQ, EXCL_BU = "EXCLUIDO - PROVEEDOR BLOQUEADO", "EXCLUIDO - BIEN DE USO"
+MAESTRO_PATH = os.path.join(ESTUDIO, "Maestro de Proveedores.xlsx")
+_MAESTRO = None
+
+
+def maestro():
+    """{CUIT: (razón social, cuenta contable, estado)} de 0 - ESTUDIO/Maestro de Proveedores.xlsx, hoja MAESTRO."""
+    global _MAESTRO
+    if _MAESTRO is None:
+        ws = openpyxl.load_workbook(MAESTRO_PATH, read_only=True, data_only=True)["MAESTRO"]
+        _MAESTRO = {_re.sub(r"\D", "", str(r[0])): (r[1], r[4], r[5]) for r in ws.iter_rows(min_row=3, values_only=True) if r[0]}
+    return _MAESTRO
+
+
+def clasificar_maestro(cuit):
+    """(concepto del EERR, cuenta del Maestro, estado) o None si el CUIT no está en el Maestro."""
+    m = maestro().get(_re.sub(r"\D", "", str(cuit or "")))
+    if not m:
+        return None
+    _, cuenta, estado = m
+    c = _sin_tildes(str(cuenta or "").strip().upper())
+    if estado == "Bloqueado":
+        return EXCL_BLOQ, cuenta, estado
+    if c.startswith("COMPRA DE EQUIPOS"):
+        return EXCL_BU, cuenta, estado
+    if estado == "Revisar" or c not in CUENTA_A_EERR:
+        return "GASTOS VARIOS", cuenta, estado
+    return CUENTA_A_EERR[c], cuenta, estado
+
+
 def leer_papel_compras(path):
-    """Comprobantes clasificados del papel mensual: [(concepto EERR, costo, proveedor, clase)].
-    None si el papel no tiene la columna PROVEEDORES. Costo = total − IVA − percepciones/impuestos."""
+    """Todas las compras de la hoja "Compras portal iva" del papel mensual, RECLASIFICADAS desde cero con el
+    Maestro de Proveedores por CUIT (reunión del 01/12/2026): la clasificación que trae el papel (columna
+    PROVEEDORES o Rubro EERR) respalda la DDJJ de IVA y acá no se usa, salvo para un CUIT que no está en el Maestro.
+    Devuelve ([(concepto EERR, costo, proveedor, cuenta Maestro)], avisos, total de la hoja).
+    Costo = no gravado + exento + neto gravado (como armado-eerr); sin IVA discriminado, total − percepciones."""
     wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
     hojas = [n for n in wb.sheetnames if "compra" in n.lower() and "portal" in n.lower()]
     if not hojas:
-        return None, "sin hoja de compras"
+        return None, "sin hoja de compras", None
     hoja = next((n for n in hojas if n.strip().lower() == "compras portal iva"), hojas[0])
     rows = list(wb[hoja].iter_rows(values_only=True))
     # encabezados en la fila que tiene "Importe Total" (algunos papeles tienen un título arriba)
     hi = next((i for i, r in enumerate(rows[:6]) if any(str(v).strip().upper() == "IMPORTE TOTAL" for v in r if v)), None)
     if hi is None:
-        return None, f"hoja '{hoja}' vacía o sin encabezados del Portal IVA"
-    h = [str(v).strip().upper() if v else "" for v in rows[hi]]
-    if "PROVEEDORES" not in h and "RUBRO EERR" in h:
-        # formato "Pdetrabajo": cada comprobante trae Rubro EERR (Maestro) e Importe imputado
-        ir, it, iva = h.index("RUBRO EERR"), h.index("IMPORTE TOTAL"), h.index("TOTAL IVA")
-        ii = h.index("IMPORTE IMPUTADO") if "IMPORTE IMPUTADO" in h else None
-        perc = [j for j, v in enumerate(h) if v.startswith(("IMPORTE DE PER", "IMPORTE DE IMP", "IMPORTE OTROS TRIB"))]
-        out, avisos = [], []
-        for r in rows[hi + 1:]:
-            if len(r) <= ir or not hasattr(r[0], "year") or not r[6]:
-                continue  # títulos, cuadros y totales
-            prov, rubro = str(r[6]).strip(), str(r[ir] or "").strip()
-            costo = _num(r[ii]) if ii is not None and r[ii] not in (None, "") else _num(r[it]) - _num(r[iva]) - sum(_num(r[j]) for j in perc)
-            if "CAMARA DE FARMACIAS" in _sin_tildes(prov.upper()):
-                concepto = "CAMARA"
-            elif rubro:
-                concepto = RUBRO_MAESTRO.get(rubro, rubro)
-            else:
-                concepto = "GASTOS VARIOS"
-                avisos.append(f"{prov}: sin Rubro EERR → Gastos varios")
-            out.append((concepto, costo, prov, rubro))
-        return out, "; ".join(sorted(set(avisos)))
-    if "PROVEEDORES" not in h:
-        return None, f"hoja '{hoja}' sin clasificación por cuenta (solo marca servicios/mercadería)"
-    pc, it, iva = h.index("PROVEEDORES"), h.index("IMPORTE TOTAL"), h.index("TOTAL IVA")
-    perc = [j for j, v in enumerate(h) if v.startswith(("IMPORTE DE PER", "IMPORTE DE IMP", "IMPORTE OTROS TRIB"))]
-    out, avisos = [], []
+        return None, f"hoja '{hoja}' vacía o sin encabezados del Portal IVA", None
+    h = {str(v).strip().upper(): j for j, v in enumerate(rows[hi]) if v}
+    if "NRO. DOC. VENDEDOR" not in h:
+        return None, f"hoja '{hoja}' sin la columna Nro. Doc. Vendedor", None
+    g = lambda r, k: _num(r[h[k]]) if k in h and h[k] < len(r) else 0
+    alics = ("2,5%", "5%", "10,5%", "21%", "27%")
+    perc = [k for k in h if k.startswith(("IMPORTE DE PER", "IMPORTE DE IMP", "IMPORTE OTROS TRIB"))]
+    col_vieja = next((h[k] for k in ("PROVEEDORES", "RUBRO EERR") if k in h), None)
+    icuit, iden = h["NRO. DOC. VENDEDOR"], h.get("DENOMINACIÓN VENDEDOR", h.get("DENOMINACION VENDEDOR", 6))
+    out, avisos, total = [], [], 0.0
     for r in rows[hi + 1:]:
-        if len(r) <= pc or not isinstance(r[1], (int, float)) or not r[6]:
-            continue  # filas de totales / resumen
-        clase = _sin_tildes(str(r[pc] or "").strip().upper())
-        prov = str(r[6]).strip()
-        costo = _num(r[it]) - _num(r[iva]) - sum(_num(r[j]) for j in perc)
-        if "CAMARA DE FARMACIAS" in _sin_tildes(prov.upper()):
-            concepto = "CAMARA"
-        elif clase in CLASE_A_EERR:
-            concepto = CLASE_A_EERR[clase]
+        if len(r) <= icuit or not hasattr(r[0], "year") or not _re.sub(r"\D", "", str(r[icuit] or "")):
+            continue  # títulos, cuadros y totales (los comprobantes tienen fecha en la columna A)
+        prov = str(r[iden] or "").strip()
+        neto = g(r, "TOTAL NETO GRAVADO") or sum(g(r, f"NETO GRAVADO IVA {a}") for a in alics)
+        costo = g(r, "IMPORTE NO GRAVADO") + g(r, "IMPORTE EXENTO") + g(r, "NETO GRAVADO IVA 0%") + neto
+        if abs(costo) < 0.005 and abs(g(r, "TOTAL IVA")) < 0.005:
+            costo = g(r, "IMPORTE TOTAL") - sum(g(r, k) for k in perc)
+        total += costo
+        cl = clasificar_maestro(r[icuit])
+        if cl:
+            concepto, cuenta, estado = cl
+            if estado == "Revisar":
+                avisos.append(f"{prov}: Maestro en Revisar → Gastos varios")
+            elif concepto == "GASTOS VARIOS" and _sin_tildes(str(cuenta or "").upper()) not in CUENTA_A_EERR:
+                avisos.append(f"{prov}: cuenta '{cuenta}' sin línea → Gastos varios")
         else:
-            concepto = "GASTOS VARIOS"
-            avisos.append(f"{prov}: clase '{clase}' sin mapeo → Gastos varios")
-        out.append((concepto, costo, prov, clase))
-    return out, "; ".join(sorted(set(avisos)))
+            vieja = _sin_tildes(str(r[col_vieja] or "").strip().upper()) if col_vieja is not None else ""
+            concepto = CLASE_A_EERR.get(vieja) or CUENTA_A_EERR.get(vieja) or "GASTOS VARIOS"
+            cuenta = f"(sin Maestro) {vieja or '-'}"
+            avisos.append(f"{prov} ({r[icuit]}): no está en el Maestro → {concepto} por la clasificación del papel")
+        out.append((concepto, costo, prov, cuenta))
+    return out, "; ".join(sorted(set(avisos))), total
+
+
+CONTROL_COMPRAS = {}  # aaaamm -> (total de la hoja Compras portal iva, {concepto: importe}, archivo)
 
 
 def compras_por_concepto(eerr_path):
     """{concepto EERR: [12 meses]}, origen por mes y controles."""
+    CONTROL_COMPRAS.clear()
     wb = openpyxl.load_workbook(eerr_path, data_only=True)
     ws = wb["Compras imputadas"]
     hdr = [c.value for c in ws[1]]
@@ -224,9 +276,9 @@ def compras_por_concepto(eerr_path):
             continue
         datos, nota, p, notas = None, "", None, []
         for cand in ps:  # el primero que tenga la hoja de compras clasificada
-            d_, n_ = leer_papel_compras(cand)
+            d_, n_, t_ = leer_papel_compras(cand)
             if d_ is not None:
-                datos, nota, p = d_, n_, cand
+                datos, nota, p, tot_hoja = d_, n_, cand, t_
                 break
             notas.append(f"{os.path.basename(cand)}: {n_}")
         if datos is None:
@@ -236,8 +288,9 @@ def compras_por_concepto(eerr_path):
         for concepto, costo, *_ in datos:
             agg[concepto] += costo
         papel[i] = (agg, datos)
+        CONTROL_COMPRAS[m] = (tot_hoja, dict(agg), os.path.basename(p))
         rel = os.path.relpath(p, _mes_dir(m))
-        origen[m] = ("Papel", f"{rel}, hoja de compras clasificada" + (f" — {nota}" if nota else ""))
+        origen[m] = ("Papel", f"{rel}, hoja Compras portal iva reclasificada con el Maestro de Proveedores" + (f" — {nota}" if nota else ""))
 
     conceptos = set(maestro) | {c for agg, _ in papel.values() for c in agg}
     valores = {}
@@ -269,6 +322,68 @@ def ncr_papel(aaaamm):
         if nums:
             ult = nums[-1]
     return ult
+
+
+def _pdf_texto(f):
+    try:
+        import pypdf
+    except ImportError:
+        return None
+    try:
+        return "\n".join(p.extract_text() or "" for p in pypdf.PdfReader(f).pages)
+    except Exception:
+        return None
+
+
+def _importe_boleta(t):
+    """Importe a pagar de una boleta municipal: 'IMPORTE: 55580,00' (PyP) o 'TOTALES 18,346.08' (recibo de tasas)."""
+    m = _re.search(r"IMPORTE:\s*([\d.]+,\d{2})", t)
+    if m:
+        return float(m[1].replace(".", "").replace(",", "."))
+    m = _re.search(r"TOTALES\s+([\d,]+\.\d{2})", t)
+    if m:
+        return float(m[1].replace(",", ""))
+    m = _re.search(r"IMPORTE\s*\n?\s*([\d.]*\d,\d{2})", t)
+    if m:
+        return float(m[1].replace(".", "").replace(",", "."))
+    return None
+
+
+def boletas_tsh():
+    """Publicidad y Propaganda y Marquesinas por mes desde las boletas (01-Impuestos Mensuales/AAAAMM[/TSH]),
+    acuerdo del 01/12/2026. El tipo sale del texto de la boleta ("PUBLICIDAD Y PROPAGANDA" / "MARQUESINAS");
+    si el PDF no tiene texto (impreso como imagen), del nombre. Devuelve (pub[12], marq[12], notas, avisos);
+    None = mes sin boleta."""
+    pub, marq, notas, avisos = [None] * 12, [None] * 12, [], []
+    for i, m in enumerate(MESES_AAAAMM):
+        d = _mes_dir(m)
+        if not d:
+            continue
+        vistos = set()
+        for base in (os.path.join(d, "TSH"), d):
+            if not os.path.isdir(base):
+                continue
+            for f in sorted(os.listdir(base)):
+                fl = _sin_tildes(f.lower())
+                if not fl.endswith(".pdf") or "ddjj" in fl or not any(k in fl for k in ("pyp", "publicidad", "marquesina")):
+                    continue
+                p = os.path.join(base, f)
+                t = _pdf_texto(p) or ""
+                tu = _sin_tildes(t.upper())
+                tipo = ("pub" if "PUBLICIDAD Y PROPAGANDA" in tu else "marq" if "MARQUESINAS" in tu
+                        else "pub" if ("pyp" in fl or "publicidad" in fl) else "marq")
+                imp = _importe_boleta(t) if t.strip() else None
+                if imp is None:
+                    avisos.append(f"{m}: {f} sin importe legible (PDF {'sin texto, impreso como imagen' if not t.strip() else 'con otro formato'})")
+                    continue
+                clave = (tipo, round(imp, 2))
+                if clave in vistos:  # la misma boleta guardada dos veces (nombre viejo y nuevo)
+                    continue
+                vistos.add(clave)
+                dest = pub if tipo == "pub" else marq
+                dest[i] = (dest[i] or 0.0) + imp
+                notas.append(f"{m}: {'PyP' if tipo == 'pub' else 'Marquesina'} {imp:,.2f} ({f})")
+    return pub, marq, notas, avisos
 
 
 def matricula_tys():
@@ -495,8 +610,11 @@ def f931(aaaamm):
         if f.startswith(aaaamm) and "931" in f and f.lower().endswith(".pdf"):
             x = leer(os.path.join(d, f))
             x["archivo"] = f
-            # mismo criterio que la hoja Sueldos del EERR: remuneración + contribuciones + ART + seguro de vida
-            x["costo_eerr"] = (x["rem_art"] or 0) + (x["c351"] or 0) + (x["c352"] or 0) + (x["c312"] or 0) + (x["c028"] or 0)
+            # remuneración + contribuciones + ART + seguro de vida. Contribuciones ANTES de retenciones (Subtotal
+            # contribuciones S.S./O.S., secciones I y II), acuerdo del 01/12/2026; sin subtotal legible, las de la sección VIII
+            x["c351_bal"] = x["sub351"] if x.get("sub351") is not None else x["c351"]
+            x["c352_bal"] = x["sub352"] if x.get("sub352") is not None else x["c352"]
+            x["costo_eerr"] = (x["rem_art"] or 0) + (x["c351_bal"] or 0) + (x["c352_bal"] or 0) + (x["c312"] or 0) + (x["c028"] or 0)
             x["a_pagar"] = sum((x[k] or 0) for k in ("c301", "c302", "c351", "c352", "c312"))
             return x
     return None

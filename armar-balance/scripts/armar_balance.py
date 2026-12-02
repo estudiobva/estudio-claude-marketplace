@@ -120,6 +120,7 @@ MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 FCI_SALDOS, FCI_REND, FCI_ARCH = fuentes.fci()
 SIND = fuentes.sindicatos_tys()
+BOL_PUB, BOL_MARQ, BOL_NOTAS, BOL_AVISOS = fuentes.boletas_tsh()
 PLAN_PEND, PLAN_DET, PLAN_INT = fuentes.planes()
 F931_CARGADOS = []
 F931_ULT = next(((m, x) for m in reversed(fuentes.MESES_AAAAMM) for x in [fuentes.f931(m)] if x), (None, None))
@@ -134,11 +135,11 @@ def valores_compras(e, hasta=HASTA):
 
 # ============================================================ Resumen Resultados
 PAPEL = f"Papel de liquidaciones del equipo (01-Impuestos Mensuales/202600-liquidaciones…{CORTO.upper()}.xlsx, hoja EERR), copiado del EERR 2026"
-COMPRAS = ("Papel de trabajo mensual (AAAAMM- papeles de trabajo, hoja de compras, columna PROVEEDORES) en "
-           + ", ".join(MESES_PAPEL) + "; los demás meses no están clasificados en el papel: libro de compras con el Maestro (ver 'Origen por mes')")
-CMV_F = ("Papel de trabajo mensual, hoja de compras: comprobantes clasificados como mercadería (CMV), con las notas de crédito y NCR que tiene el papel "
-         "(acuerdo con el socio a cargo, 26/11). Meses sin papel clasificado: libro de compras con el Maestro (EERR 2026). Ver 'Origen por mes'")
-F931 = "F.931 (02-Sueldos y F.931) → hoja 'Sueldos'; cargas sociales a revisar con SETI"
+COMPRAS = ("Papel de trabajo mensual, hoja 'Compras portal iva', reclasificada con el Maestro de Proveedores, en "
+           + ", ".join(MESES_PAPEL) + "; meses sin papel: libro de compras con el Maestro (ver 'Origen por mes')")
+CMV_F = ("Papel de trabajo mensual, hoja 'Compras portal iva': comprobantes de proveedores que el Maestro clasifica como CMV "
+         "(reclasificación desde cero, reunión 01/12). Meses sin papel: libro de compras con el Maestro (EERR 2026). Ver 'Origen por mes'")
+F931 = "F.931 (02-Sueldos y F.931/AAAA): contribuciones antes de retenciones (acuerdo 01/12); cargas sociales a revisar con SETI"
 TYS = "Zetti T&S Gastos Varios (01-Impuestos Mensuales/AAAAMM/AAAAMM - ZETTI - GASTOS VARIOS.xlsx, hoja Resumen, concepto COLEGIO)"
 
 # (concepto en el EERR, concepto acá, fuente, fase, observación, tipo)
@@ -153,8 +154,8 @@ LINEAS = [
     ("Matricula Colegio Farmaceuticos", "Matricula Colegio Farmaceuticos", TYS, 1, "Acuerdo 12/11: no sale del libro de compras", "matr"),
     ("CAMARA", "Cámara de Farmacias (cuota)", COMPRAS, 1, "Factura de la Cámara de Farmacias; antes el Maestro la imputaba a Matrícula", "gc"),
     ("Seguridad e Higiene", "Seguridad e Higiene", PAPEL, 1, "", "gasto"),
-    ("Publicidad", "Publicidad", PAPEL + " (PyP) + compras imputadas a Publicidad", 1, "", "gasto"),
-    ("Marquesinas", "Marquesinas", "Boleta de marquesina (01-Impuestos Mensuales/AAAAMM/TSH)", 2, "", "gasto"),
+    ("Publicidad", "Publicidad y Propaganda (tasa)", "Boletas de Publicidad y Propaganda (01-Impuestos Mensuales/AAAAMM/TSH), acuerdo 01/12; meses sin boleta: papel de liquidaciones (PyP)", 1, "", "boleta"),
+    ("Marquesinas", "Marquesinas (tasa)", "Boletas de Marquesinas (01-Impuestos Mensuales/AAAAMM/TSH), acuerdo 01/12", 1, "", "boleta"),
     ("Metrogas", "Metrogas", COMPRAS, 1, "", "gc"),
     ("Agua", "Agua", COMPRAS, 1, "", "gc"),
     ("Edesur", "Luz (Edesur)", COMPRAS, 1, "", "gc"),
@@ -185,6 +186,7 @@ LINEAS = [
     ("SEGUROS", "Seguros", COMPRAS, 1, "", "gc"),
     ("SERVICIOS MEDICOS", "Servicios médicos", COMPRAS, 1, "", "gc"),
     ("UNIFORMES", "Uniformes", COMPRAS, 1, "", "gc"),
+    ("PUBLICIDAD COMPRAS", "Publicidad comprada (cartelería, folletos)", COMPRAS, 1, "Cuentas PUBLICIDAD del Maestro; la tasa va en Publicidad y Propaganda", "gc"),
     ("Intereses por Facilidades de Pago", "Intereses por facilidades de pago", "Mis Facilidades ARCA: cuotas pagadas, total − capital (0 - ESTUDIO/INFORME_PLANES_FACILIDADES, hoja DETALLE CUOTAS)", 2, f"PROVISORIO: informe al {fuentes.PLANES_FECHA:%d/%m/%Y}; faltan las cuotas posteriores y los planes de ARBA" if fuentes.PLANES_FECHA else "PROVISORIO: sin informe de planes", "planes"),
     ("Indemnización por Despido", "Indemnización por despido", "Pedido al cliente (liquidación final)", 3, "", "gasto"),
     ("AMORTIZACION", "Amortización bienes de uso", "Anexo 1 (amortización del ejercicio)", 4, "Sale del Anexo 1", "amort"),
@@ -259,16 +261,40 @@ for e, n, f, fa, o, t in LINEAS:
     if t == "gasto":
         vals = meses_eerr(e)
         if e == "Sueldos y Cargas Sociales":
+            # todos los meses desde el F.931 con las contribuciones ANTES de retenciones (acuerdo 01/12); sin F.931, el EERR
+            del_eerr, ret_tot = [], 0.0
             for i in range(HASTA):
-                if vals[i] in (None, 0):
-                    x = fuentes.f931(fuentes.MESES_AAAAMM[i])
-                    vals[i] = x["costo_eerr"] if x else None
-                    if x:
-                        F931_CARGADOS.append(f"{MESES[i]} desde {x['archivo']}")
-            o = ("F.931 cargado directo al Balance: " + "; ".join(F931_CARGADOS) + ". " if F931_CARGADOS else "") + f"Cargado hasta {MESES[HASTA - 1]}; falta la información de SETI"
+                x = fuentes.f931(fuentes.MESES_AAAAMM[i])
+                if x:
+                    vals[i] = round(x["costo_eerr"], 2)
+                    F931_CARGADOS.append(f"{MESES[i]} {x['archivo']}")
+                    ret_tot += (x.get("ret_ss") or 0) + (x.get("ret_os") or 0)
+                elif vals[i] not in (None, 0):
+                    del_eerr.append(MESES[i])
+            o = (f"F.931 (remuneración con ART + contribuciones 351/352 sin restar retenciones + 312 + 028): {len(F931_CARGADOS)} meses"
+                 + (f"; retenciones S.S./O.S. no restadas en total {ret_tot:,.2f}" if ret_tot else "")
+                 + (f". Sin F.931, del EERR: {', '.join(del_eerr)}" if del_eerr else "")
+                 + f". Cargado hasta {MESES[HASTA - 1]}; sindicatos en su línea; falta la información de SETI")
         rr_linea(n, vals, f, fa, o)
     elif t == "gc":
         rr_linea(n, valores_compras(e), f, fa, o)
+    elif t == "boleta":
+        bol = BOL_PUB if e == "Publicidad" else BOL_MARQ
+        vals = meses_eerr(e) if e in filas_eerr else [None] * 12
+        de_papel = []
+        for i in range(12):
+            if i >= HASTA:
+                vals[i] = None
+            elif bol[i] is not None:
+                vals[i] = round(bol[i], 2)
+            elif vals[i] not in (None, 0):
+                de_papel.append(MESES[i])
+        con_bol = [MESES[i] for i in range(HASTA) if bol[i] is not None]
+        o2 = (f"Boletas: {', '.join(con_bol)}. " if con_bol else "Sin boletas en la unidad. ")
+        o2 += (f"Del papel de liquidaciones (sin boleta): {', '.join(de_papel)}. " if de_papel else "")
+        if BOL_AVISOS and e == "Publicidad":
+            o2 += "Boletas sin importe legible (ver 'Origen por mes'): " + str(len(BOL_AVISOS)) + ". "
+        rr_linea(n, vals, f, fa, o2 + o)
     elif t == "planes":
         rr_linea(n, PLAN_INT, f, fa, o)
     elif t == "matr":
@@ -565,8 +591,9 @@ MAPA = {
     "Sindicatos y obras sociales (FATFA, OSPF, ADEF)": "Sindicatos y obras sociales",
     "Matricula Colegio Farmaceuticos": ("Impuestos, tasas y contribuciones", "A definir con el socio a cargo"),
     "Seguridad e Higiene": "Impuestos, tasas y contribuciones",
-    "Publicidad": ("Impuestos, tasas y contribuciones", "PyP es tasa; publicidad comprada ¿va a Servicios varios?"),
-    "Marquesinas": "Impuestos, tasas y contribuciones",
+    "Publicidad y Propaganda (tasa)": "Impuestos, tasas y contribuciones",
+    "Marquesinas (tasa)": "Impuestos, tasas y contribuciones",
+    "Publicidad comprada (cartelería, folletos)": "Servicios varios",
     "Metrogas": "Servicios de luz, gas, teléfono, internet",
     "Agua": "Servicios de luz, gas, teléfono, internet",
     "Luz (Edesur)": "Servicios de luz, gas, teléfono, internet",
@@ -609,7 +636,7 @@ encabezado(cl, 5, ["Línea del Resumen de Resultados", "Cuenta del Anexo 2", "To
                    "Cuenta del Anexo 2", f"Adm. {A_ANT}", f"Comerc. {A_ANT}", f"Financ. {A_ANT}", f"Total {A_ANT}", "% Adm.", "% Com.", "% Fin."])
 r = 6
 for e, n, f, fa, o, t in LINEAS:
-    if t not in ("gasto", "gc", "matr", "sind", "planes", "amort"):
+    if t not in ("gasto", "gc", "matr", "sind", "planes", "amort", "boleta"):
         continue
     m = MAPA.get(n, "")
     obs = ""
@@ -979,8 +1006,8 @@ for i, m in enumerate(fuentes.MESES_AAAAMM):
     og.cell(r, 3, nota)
     og.merge_cells(start_row=r, start_column=3, end_row=r, end_column=7)
     r += 1
-og.cell(r, 1, "Acuerdo del 12/11: los gastos salen del papel de trabajo mensual cuando el mes está clasificado (columna PROVEEDORES); "
-              "los meses sin clasificar siguen con el libro de compras y el Maestro.").font = NOTA
+og.cell(r, 1, "Reunión del 01/12: todas las compras salen de la hoja 'Compras portal iva' del papel mensual, reclasificadas con el Maestro "
+              "(la clasificación del papel respalda la DDJJ de IVA y no se usa); los meses sin papel siguen con el libro de compras y el Maestro.").font = NOTA
 r += 2
 
 og.cell(r, 1, "2. Meses con papel: papel de trabajo vs libro + Maestro, por concepto").font = B
@@ -995,19 +1022,55 @@ for m, conc, vp, vm in COMPARACION:
     num(og.cell(r, 4, vp)); num(og.cell(r, 5, vm)); num(og.cell(r, 6, f"=D{r}-E{r}"))
     if conc == "CMV":
         ncr = NCR.get(m)
-        og.cell(r, 7, f"El Balance usa el papel. La diferencia con el libro son las NCR del papel (hoja NCR: {ncr:,.2f})" if ncr else "El Balance usa el papel")
+        og.cell(r, 7, "El Balance usa la hoja Compras portal iva reclasificada; el EERR, el libro de compras")
     elif abs(vp - vm) > 1:
         og.cell(r, 7, "Distinta clasificación entre el papel y el Maestro")
     for col in range(1, 8):
         og.cell(r, col).border = CAJA
     r += 1
-og.cell(r, 1, "CMV: en los meses con papel clasificado el Balance toma el del papel (con las NCR restadas, como lo liquida el equipo); el EERR 2026 usa el libro sin NCR, por eso difieren en el importe de la hoja NCR.").font = NOTA
+og.cell(r, 1, "CMV y gastos: en los meses con papel el Balance reclasifica desde cero la hoja 'Compras portal iva' con el Maestro de Proveedores (reunión 01/12); el EERR 2026 usa el libro de compras con el Maestro, por eso pueden diferir.").font = NOTA
+r += 2
+
+# Control de integridad (reunión 01/12): compras gravadas + exentas de la hoja = CMV + gastos de compras del Balance
+og.cell(r, 1, "2b. Control de integridad: hoja 'Compras portal iva' = CMV + gastos de compras del Balance").font = B
+r += 1
+encabezado(og, r, ["Mes", "Archivo", "", "Total hoja (no grav. + exento + neto)", "CMV + gastos de compras en el Balance",
+                   "Excluidos (bienes de uso / bloqueados)", "Diferencia → Resultado"])
+r += 1
+filas_compras = [RRF[n] for e, n, f, fa, o, t in LINEAS if t in ("gc", "compra")]
+lineas_compras = {e for e, n, f, fa, o, t in LINEAS if t in ("gc", "compra")}
+OG_CTRL_INI = r
+for i, m in enumerate(fuentes.MESES_AAAAMM):
+    if i >= HASTA or m not in fuentes.CONTROL_COMPRAS:
+        continue
+    tot, agg, arch = fuentes.CONTROL_COMPRAS[m]
+    excl = sum(v for c, v in agg.items() if c.startswith("EXCLUIDO"))
+    sin_linea = {c: v for c, v in agg.items() if c not in lineas_compras and not c.startswith("EXCLUIDO") and abs(v) > 0.005}
+    col = L(2 + i)
+    og.cell(r, 1, MESES[i])
+    og.cell(r, 2, arch)
+    num(og.cell(r, 4, round(tot, 2)))
+    num(og.cell(r, 5, "=" + "+".join(f"'Resumen Resultados'!{col}{x}" for x in filas_compras)))
+    num(og.cell(r, 6, round(excl, 2)))
+    og.cell(r, 7, f'=IF(ABS(D{r}-E{r}-F{r})<1,"OK","REVISAR: "&TEXT(D{r}-E{r}-F{r},"#,##0.00"))')
+    if sin_linea:
+        og.cell(r, 3, "Sin línea en el Balance: " + ", ".join(f"{c} {v:,.2f}" for c, v in sin_linea.items()))
+    for c_ in range(1, 8):
+        og.cell(r, c_).border = CAJA
+    r += 1
+OG_CTRL_FIN = r - 1
+og.cell(r, 1, "Si da REVISAR: hay compras de la hoja que no llegaron al Balance (cuenta del Maestro sin línea, ver columna C) o la hoja cambió después de generar el Balance.").font = NOTA
 r += 2
 
 og.cell(r, 1, "3. Otras fuentes").font = B
 r += 1
 og.cell(r, 1, "Matrícula Colegio (T&S): " + "; ".join(MATR_NOTAS))
 r += 1
+og.cell(r, 1, "Boletas de Publicidad y Propaganda y Marquesinas: " + ("; ".join(BOL_NOTAS) if BOL_NOTAS else "ninguna en la unidad"))
+r += 1
+if BOL_AVISOS:
+    og.cell(r, 1, "Boletas que no se pudieron leer (cargar el importe a mano o volver a bajarlas con recibo-pyp-quilmes): " + "; ".join(BOL_AVISOS))
+    r += 1
 og.cell(r, 1, "Sindicatos y obras sociales (T&S): " + ("; ".join(SIND_NOTAS) or "sin pagos de FATFA, OSPF ni ADEF"))
 r += 1
 og.cell(r, 1, "FCI (rendimiento y saldos): " + ", ".join(FCI_ARCH))
@@ -1044,6 +1107,9 @@ CONTROLES = [
      '=IF(C{r}=0,"OK","REVISAR")', "Toda línea debe decir de dónde sale."),
     ("Ajustes propuestos sin aprobar", '=COUNTIF(Ajustes!I13:I52,"Propuesto")',
      '=IF(C{r}=0,"OK","PENDIENTE")', "Los propuestos ya suman; el socio a cargo los aprueba o descarta."),
+    ("Compras: hoja 'Compras portal iva' = CMV + gastos de compras (meses con REVISAR)",
+     (f"=COUNTIF('Origen por mes'!G{OG_CTRL_INI}:G{OG_CTRL_FIN},\"REVISAR*\")" if OG_CTRL_FIN >= OG_CTRL_INI else "Sin meses con papel"),
+     '=IF(OR(C{r}=0,C{r}="Sin meses con papel"),"OK","REVISAR")', "Ver 'Origen por mes', punto 2b: compras que no llegaron a ninguna línea del Balance."),
     ("Escala de Ganancias actualizada para el ejercicio", "=Ganancias!B19",
      '=IF(C{r}="SI","OK","PENDIENTE")', "Hoy usa la escala del balance 2025."),
     ("Reexpresión en moneda constante (RT 6 / RECPAM)", "Sin implementar",
