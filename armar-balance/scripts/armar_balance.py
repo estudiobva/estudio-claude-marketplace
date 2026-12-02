@@ -430,7 +430,7 @@ PAT = [
          ("ZETTI - GASTOS VARIOS.xlsx, hoja Resumen: " + "; ".join(SIND[2])) if SIND[1] else "",
          "Referencia: el último pago de cada concepto en T&S; el corte es el mes más viejo usado" + ("; sin pagos en T&S de " + ", ".join(fuentes.sind_faltantes([d.split()[0] for d in SIND[2]])) if fuentes.sind_faltantes([d.split()[0] for d in SIND[2]]) else "")),
         ("h.4", "Planes de facilidades de pago ARCA", ant("h.4"), "Mis Facilidades ARCA: capital pendiente, sin intereses futuros", 1, PLAN_PEND if PLAN_DET else None,
-         fuentes.PLANES_FECHA if PLAN_DET else None, f"0 - ESTUDIO/{os.path.basename(fuentes.PLANES)}, hoja PLANES VIGENTES" if PLAN_DET else "",
+         fuentes.PLANES_CORTE if PLAN_DET else None, f"0 - ESTUDIO/{os.path.basename(fuentes.PLANES)}, hoja PLANES VIGENTES" if PLAN_DET else "",
          "; ".join(x for x in [
              ("; ".join(PLAN_DET) + ". Revisar desafectación de pagos") if PLAN_DET else (f"Sin planes vigentes en el informe {os.path.basename(fuentes.PLANES)}" if fuentes.PLANES else "Ningún INFORME_PLANES_FACILIDADES de 0 - ESTUDIO trae la sociedad relevada"),
              (f"No quedó relevada en {', '.join(fuentes.PLANES_SALTEADOS)}: se usa un informe anterior; volver a correr planes-facilidades-arca" if fuentes.PLANES_SALTEADOS and fuentes.PLANES else ""),
