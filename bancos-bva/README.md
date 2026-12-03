@@ -77,6 +77,10 @@ el Maestro no reconoce) van por alias en `~/.fisco-ar/prestamos-alias.json`.
 baja por mes el "Extracto de inversiones" (Cuentas → Resúmenes y extractos → Inversiones):
 posición de fin de mes por fondo y suscripciones/rescates. Ver la skill `inversiones-galicia`.
 
+Cambio de empresa (0.6.2, 03/12/2026): el encabezado de Galicia corta los nombres largos en el
+medio ("SOY MAGA SOL BER...COMANDITA SIMPLE"); se toma como cambiada si coinciden el principio y
+el final con la empresa elegida. Antes daba `empresa_no_encontrada` aunque el banco sí cambiaba.
+
 
 ## Cuenta custodia de BBVA (FCI)
 
