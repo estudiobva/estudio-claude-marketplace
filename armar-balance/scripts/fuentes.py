@@ -691,11 +691,12 @@ def fci_banco():
     """Rendimiento mensual de los FCI desde el Cuadro FCI banco (skill fci-cuadro-banco de bancos-bva), en
     03-Bancos y Conciliaciones/FCI: bloque 'TOTAL FCI <SOCIEDAD>', columna 'Rendimiento mensual' (= Galicia + BBVA,
     solo de los resumenes de inversiones del banco). El cuadro trae formulas sin valores guardados: se evaluan aca.
-    Devuelve (valores por mes del ejercicio o None, archivo o None, {indice_mes: (archivo, "'Cuadro FCI'!E<fila>")})."""
+    Devuelve (valores por mes del ejercicio o None, archivo o None, {indice_mes: (archivo, "'Cuadro FCI'!E<fila>")},
+    {banco: (saldo final del ultimo mes del ejercicio, "AAAAMM", "'Cuadro FCI'!F<fila>")}) con banco GALICIA / FRANCES."""
     d = os.path.join(SOC_DIR, "03-Bancos y Conciliaciones", "FCI")
     cands = [f for f in glob.glob(os.path.join(d, "*Cuadro FCI banco*.xlsx")) if not os.path.basename(f).startswith("~$")]
     if not cands:
-        return [None] * len(MESES_AAAAMM), None, {}
+        return [None] * len(MESES_AAAAMM), None, {}, {}
     exacto = [f for f in cands if os.path.basename(f).startswith(f"{MESES_AAAAMM[0]}-{MESES_AAAAMM[-1]}")]
     arch = (exacto or sorted(cands, key=os.path.getmtime))[-1]
     ws = openpyxl.load_workbook(arch)["Cuadro FCI"]
@@ -712,10 +713,25 @@ def fci_banco():
         return cache[ref]
 
     tot = next((r for r in range(1, ws.max_row + 1) if str(ws.cell(r, 1).value or "").startswith("TOTAL FCI")), None)
-    vals, vinc = [None] * len(MESES_AAAAMM), {}
-    if tot is None:
-        return vals, arch, vinc
+    vals, vinc, saldos = [None] * len(MESES_AAAAMM), {}, {}
     mes_ab = {m: f"{i + 1:02d}" for i, m in enumerate(["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"])}
+    # saldo al cierre por banco: cada bloque "<BANCO> - <fondo>" (hasta el bloque TOTAL), fila del ultimo mes, columna Saldo final
+    ultimo = MESES_AAAAMM[-1]
+    for r in range(1, (tot or ws.max_row + 1)):
+        t = str(ws.cell(r, 1).value or "")
+        banco = "GALICIA" if t.startswith("GALICIA - ") else "FRANCES" if t.startswith("BBVA") and " - " in t else None
+        if not banco:
+            continue
+        for r2 in range(r + 2, ws.max_row + 1):
+            m = _re.match(r"^([a-z]{3})-(\d\d)$", str(ws.cell(r2, 1).value or ""))
+            if not m:
+                break
+            if "20" + m.group(2) + mes_ab[m.group(1)] == ultimo:
+                v, locs, _ = saldos.get(banco, (0.0, [], ultimo))
+                saldos[banco] = (round(v + ev(f"F{r2}"), 2), locs + [f"'Cuadro FCI'!F{r2}"], ultimo)
+    saldos = {b: (v, mm, locs[0] if len(locs) == 1 else None) for b, (v, locs, mm) in saldos.items()}
+    if tot is None:
+        return vals, arch, vinc, saldos
     for r in range(tot + 2, ws.max_row + 1):
         m = _re.match(r"^([a-z]{3})-(\d\d)$", str(ws.cell(r, 1).value or ""))
         if not m:
@@ -725,7 +741,7 @@ def fci_banco():
             i = MESES_AAAAMM.index(aaaamm)
             vals[i] = round(ev(f"E{r}"), 2)
             vinc[i] = (arch, f"'Cuadro FCI'!E{r}")
-    return vals, arch, vinc
+    return vals, arch, vinc, saldos
 
 
 def fci():
