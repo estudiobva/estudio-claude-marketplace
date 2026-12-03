@@ -7,6 +7,7 @@ Todo se lee de la unidad compartida, sin escribir nada.
 - FCI: valorización y rendimiento de 0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026.
 """
 import collections
+import difflib
 from datetime import date, datetime, timedelta
 import glob
 import os
@@ -108,10 +109,25 @@ def _mes_dir(aaaamm):
     return None
 
 
+def _parece_papel(nombre):
+    """True si el nombre del archivo se parece a un papel de trabajo, con tolerancia a errores de tipeo
+    (03/12/2026: "papaeles de trabajo", "papaeles de trababjo", "Pepel de trabajo" y "Pdetrabajo-AAAAMM" son
+    papeles válidos). Nunca "NO VA", "no usar" ni el AUTOMATICO. El formato (hoja de compras con los encabezados
+    del Portal IVA, o las hojas de ventas/liquidación) lo valida quien lo lee: nombre parecido + mismo formato = válido."""
+    fl = _sin_tildes(nombre.lower())
+    if not fl.endswith(".xlsx") or nombre.startswith("~$") or _re.search(r"no va|no usar|automatico", fl):
+        return False
+    base = fl[:-5]
+    if _re.search(r"pap[a-z]{0,2}l|trab[a-z]{0,2}j", _re.sub(r"[^a-z]", "", base)):  # papel, papeles, papaeles, pdetrabajo, trababjo
+        return True
+    return any(len(t) >= 5 and difflib.SequenceMatcher(None, t, w).ratio() >= 0.8
+               for t in _re.findall(r"[a-z]+", base) for w in ("papel", "papeles", "trabajo"))  # pepel, trbajo
+
+
 def _papeles_mes(aaaamm):
     """Papeles de trabajo mensuales del mes, en orden de preferencia: carpeta del mes y su subcarpeta IVA;
-    nombres "…papel…" o "Pdetrabajo-AAAAMM…" (nunca "NO VA" ni el AUTOMATICO). Primero la versión más alta
-    ("(v2)") y después el más nuevo."""
+    nombres parecidos a "papel(es) de trabajo" o "Pdetrabajo-AAAAMM…", aunque tengan errores de tipeo
+    (ver _parece_papel; nunca "NO VA" ni el AUTOMATICO). Primero la versión más alta ("(v2)") y después el más nuevo."""
     d = _mes_dir(aaaamm)
     if not d:
         return []
@@ -120,9 +136,7 @@ def _papeles_mes(aaaamm):
         if not os.path.isdir(base):
             continue
         for f in os.listdir(base):
-            fl = f.lower()
-            if (fl.endswith(".xlsx") and not f.startswith("~$") and "no va" not in fl and "automatico" not in fl
-                    and ("papel" in fl or fl.startswith("pdetrabajo"))):
+            if _parece_papel(f):
                 cands.append(os.path.join(base, f))
     def clave(p):
         m = _re.search(r"\(v(\d+)\)", os.path.basename(p).lower())
@@ -475,8 +489,7 @@ def papel_trabajo_liq(aaaamm):
     ningún papel de liquidaciones). Dos formatos: el de hojas LIQUI / tasas-IIBB y el de etapas 1-2 (Ventas portal iva
     con cuadro TOTAL VENTAS e imputacion compras). Lo que el papel no trae queda sin dato. -> ({concepto: valor}, archivo)"""
     ctrl = os.path.join(IMP, "controles", aaaamm)  # copias de la etapa 1 (solo ventas), último recurso
-    extra = sorted(os.path.join(ctrl, f) for f in os.listdir(ctrl) if f.lower().endswith(".xlsx") and "papel" in f.lower()
-                   and not f.startswith("~$")) if os.path.isdir(ctrl) else []
+    extra = sorted(os.path.join(ctrl, f) for f in os.listdir(ctrl) if _parece_papel(f)) if os.path.isdir(ctrl) else []
     for p in _papeles_mes(aaaamm) + extra:
         try:
             wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
