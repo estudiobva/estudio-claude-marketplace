@@ -121,6 +121,7 @@ SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 FCI_SALDOS, FCI_REND, FCI_ARCH = fuentes.fci()
 SIND = fuentes.sindicatos_tys()
 BOL_PUB, BOL_MARQ, BOL_NOTAS, BOL_AVISOS = fuentes.boletas_tsh()
+PAPEL_PYP = fuentes.papel_pyp()
 PLAN_PEND, PLAN_DET, PLAN_INT = fuentes.planes()
 F931_CARGADOS = []
 F931_ULT = next(((m, x) for m in reversed(fuentes.MESES_AAAAMM) for x in [fuentes.f931(m)] if x), (None, None))
@@ -280,18 +281,24 @@ for e, n, f, fa, o, t in LINEAS:
         rr_linea(n, valores_compras(e), f, fa, o)
     elif t == "boleta":
         bol = BOL_PUB if e == "Publicidad" else BOL_MARQ
-        vals = meses_eerr(e) if e in filas_eerr else [None] * 12
+        # respaldo de los meses sin boleta: la tasa del papel de liquidaciones (hoja EERR), no la fila del EERR 2026,
+        # que también suma las compras de publicidad (línea aparte) y puede traer valores viejos del papel
+        pp = PAPEL_PYP[e] if PAPEL_PYP else [None] * 12
+        vals = [None] * 12
         de_papel = []
         for i in range(12):
             if i >= HASTA:
-                vals[i] = None
-            elif bol[i] is not None:
+                continue
+            if bol[i] is not None:
                 vals[i] = round(bol[i], 2)
-            elif vals[i] not in (None, 0):
+            elif pp[i] not in (None, 0):
+                vals[i] = round(pp[i], 2)
                 de_papel.append(MESES[i])
         con_bol = [MESES[i] for i in range(HASTA) if bol[i] is not None]
         o2 = (f"Boletas: {', '.join(con_bol)}. " if con_bol else "Sin boletas en la unidad. ")
         o2 += (f"Del papel de liquidaciones (sin boleta): {', '.join(de_papel)}. " if de_papel else "")
+        if not PAPEL_PYP:
+            o2 += "Sin papel de liquidaciones: los meses sin boleta quedan en 0. "
         if BOL_AVISOS and e == "Publicidad":
             o2 += "Boletas sin importe legible (ver 'Origen por mes'): " + str(len(BOL_AVISOS)) + ". "
         rr_linea(n, vals, f, fa, o2 + o)

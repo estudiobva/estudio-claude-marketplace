@@ -7,7 +7,7 @@ Todo se lee de la unidad compartida, sin escribir nada.
 - FCI: valorización y rendimiento de 0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026.
 """
 import collections
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import glob
 import os
 import unicodedata
@@ -336,13 +336,22 @@ def _pdf_texto(f):
 
 
 def _importe_boleta(t):
-    """Importe a pagar de una boleta municipal: 'IMPORTE: 55580,00' (PyP) o 'TOTALES 18,346.08' (recibo de tasas)."""
+    """Importe a pagar de una boleta municipal. Formatos que se leen:
+    - Quilmes PyP 'IMPORTE: 55580,00'; recibo de tasas 'TOTALES 18,346.08' y 'TOTALES\\n5600,00' (importe en la línea siguiente)
+    - Avellaneda 'Total a pagar: $162.878,00' (el talón se repite tres veces; vale el primero)
+    Un PDF impreso como imagen no tiene texto y no se lee (queda en los avisos)."""
     m = _re.search(r"IMPORTE:\s*([\d.]+,\d{2})", t)
     if m:
         return float(m[1].replace(".", "").replace(",", "."))
     m = _re.search(r"TOTALES\s+([\d,]+\.\d{2})", t)
     if m:
         return float(m[1].replace(",", ""))
+    m = _re.search(r"Total\s+a\s+pagar:?\s*\$?\s*(\d[\d.]*,\d{2})", t, _re.I)
+    if m:
+        return float(m[1].replace(".", "").replace(",", "."))
+    m = _re.search(r"TOTALES\s+(\d[\d.]*,\d{2})\b", t)
+    if m:
+        return float(m[1].replace(".", "").replace(",", "."))
     m = _re.search(r"IMPORTE\s*\n?\s*([\d.]*\d,\d{2})", t)
     if m:
         return float(m[1].replace(".", "").replace(",", "."))
@@ -658,16 +667,55 @@ def f931(aaaamm):
     return None
 
 
-def papel_saldos():
-    """Saldos de IVA, IIBB y tasas del papel de liquidaciones del equipo, del último mes con crédito fiscal cargado."""
+def _papel_liquidaciones():
+    """Ruta del papel de liquidaciones final del equipo (nunca el AUTOMATICO) o None."""
     cands = []
     for root in (IMP, os.path.join(IMP, "2026")):
         if os.path.isdir(root):
             cands += [os.path.join(root, f) for f in os.listdir(root)
                       if "liquidaciones" in f.lower() and "automatico" not in f.lower() and f.endswith(".xlsx") and not f.startswith("~$")]
-    if not cands:
+    return sorted(cands)[-1] if cands else None
+
+
+def papel_pyp():
+    """Tasa de Publicidad y Propaganda y Marquesinas por mes tal como la tiene el papel de liquidaciones (hoja EERR,
+    valores calculados). Es el respaldo de los meses sin boleta: la fila Publicidad del EERR 2026 también suma
+    las compras de publicidad (van en su propia línea) y puede traer valores viejos del papel. Devuelve
+    {'Publicidad': [12], 'Marquesinas': [12], 'archivo': nombre} (None = el papel no tiene ese mes) o None si no hay papel."""
+    arch = _papel_liquidaciones()
+    if not arch:
         return None
-    arch = sorted(cands)[-1]
+    try:
+        wb = openpyxl.load_workbook(arch, read_only=True, data_only=True)
+        if "EERR" not in wb.sheetnames:
+            return None
+        filas = list(wb["EERR"].iter_rows(values_only=True))
+    except Exception:
+        return None
+    # columna de cada mes por el encabezado (los papeles de año calendario arrancan en 01/2026 y los de 12-2025 en 12/2025;
+    # si un encabezado se repite por error de plantilla, vale la primera columna)
+    cols = {}
+    for r in filas:
+        if r and r[0] == "Concepto":
+            for j, v in enumerate(r):
+                if isinstance(v, datetime):
+                    cols.setdefault(v.strftime("%Y%m"), j)
+            break
+    if not cols:
+        return None
+    out = {"archivo": os.path.basename(arch)}
+    for nombre in ("Publicidad", "Marquesinas"):
+        fila = next((r for r in filas if r and isinstance(r[0], str) and r[0].strip().lower() == nombre.lower()), None)
+        out[nombre] = [(fila[cols[m]] if fila and m in cols and cols[m] < len(fila) and isinstance(fila[cols[m]], (int, float)) else None)
+                       for m in MESES_AAAAMM]
+    return out
+
+
+def papel_saldos():
+    """Saldos de IVA, IIBB y tasas del papel de liquidaciones del equipo, del último mes con crédito fiscal cargado."""
+    arch = _papel_liquidaciones()
+    if not arch:
+        return None
     wb = openpyxl.load_workbook(arch, read_only=True, data_only=True)
     for aaaamm in reversed(MESES_AAAAMM):
         hoja = f"{aaaamm[4:]}-{aaaamm[:4]}"
