@@ -8,7 +8,7 @@ estructura que **fisco-ar**: scripts de Playwright + skills que los usan.
 | `bancos-setup` | Instala Playwright/Chromium y corre el diagnóstico (`scripts/doctor.js`). |
 | `cuadro-marcha-prestamos` | Cuadro de marcha (plan de cuotas) de los préstamos vigentes de todas las sociedades, banco por banco (`scripts/cuadro-marcha.js`), con planilla resumen. |
 | `inversiones-galicia` | Extractos mensuales de inversiones (FCI FIMA) de Galicia: posición de fin de mes por fondo y suscripciones/rescates (`scripts/inversiones-galicia.js`), archivados en `03-Bancos y Conciliaciones/GALICIA/Inversiones/[AAAA]/`. |
-| `bbva-custodia` | Resúmenes mensuales de cuenta custodia (FCI FBA) de BBVA: saldos de cuotapartes con cotización y compras/ventas del mes. La persona entra a BBVA en su Chrome y Claude corre `navegador/bbva-custodia-*.js` con Claude in Chrome; `scripts/archivar-custodia-bbva.js` los archiva en `03-Bancos y Conciliaciones/BBVA/Inversiones/[AAAA]/`. |
+| `inversiones-bbva` | Resúmenes mensuales de cuenta custodia (FCI FBA) de BBVA: saldos de cuotapartes con cotización y compras/ventas del mes. La persona entra a BBVA en su Chrome y Claude corre `navegador/inversiones-bbva-*.js` con Claude in Chrome; `scripts/archivar-inversiones-bbva.js` los archiva en `03-Bancos y Conciliaciones/BBVA/Inversiones/[AAAA]/`. |
 | `descarga-extractos-bancarios` | Login al home banking de empresas, descarga, renombrado y archivado en `~/Documents/BVA-salidas/extractos/[Sociedad]/[BANCO]/[AAAA]/` (con `--unidad`, en `03-Bancos y Conciliaciones/[BANCO]/[AAAA]/`). |
 
 ```bash
@@ -28,9 +28,9 @@ Estructura:
 ```
 .claude-plugin/   plugin.json
 lib/              motor (bancos/, prestamos/, extractos.js, claves-bancos.js, rutas-bva.js, + vendorizados de fisco-ar)
-scripts/          extractos-banco.js, validar-ingreso.js, archivar-descargas.js, cuadro-marcha.js, inversiones-galicia.js, archivar-custodia-bbva.js, banco-login.js, claves-bancos.js, doctor.js, control.js
-skills/           bancos-setup, cuadro-marcha-prestamos, descarga-extractos-bancarios, inversiones-galicia, bbva-custodia
-navegador/        bbva-custodia-capturar.js, bbva-custodia-lote.js, bbva-custodia-estado.js, bbva-custodia-bajar.js (corren en Chrome con Claude in Chrome)
+scripts/          extractos-banco.js, validar-ingreso.js, archivar-descargas.js, cuadro-marcha.js, inversiones-galicia.js, archivar-inversiones-bbva.js, banco-login.js, claves-bancos.js, doctor.js, control.js
+skills/           bancos-setup, cuadro-marcha-prestamos, descarga-extractos-bancarios, inversiones-galicia, inversiones-bbva
+navegador/        inversiones-bbva-capturar.js, inversiones-bbva-lote.js, inversiones-bbva-estado.js, inversiones-bbva-bajar.js (corren en Chrome con Claude in Chrome)
 ```
 
 ## Salida
@@ -81,11 +81,11 @@ posición de fin de mes por fondo y suscripciones/rescates. Ver la skill `invers
 ## Cuenta custodia de BBVA (FCI)
 
 BBVA bloquea el ingreso automatizado, así que no hay script oculto: la persona entra a BBVA net cash
-en su Chrome (Inversiones → Resúmenes) y Claude corre `navegador/bbva-custodia-lote.js` (todas las
-empresas) o `bbva-custodia-capturar.js` (una) en esa pestaña, y `bbva-custodia-bajar.js` en la pestaña
-de `bbva.docuprint.com`; después `node scripts/archivar-custodia-bbva.js --unidad`. Cada PDF es un mes
-calendario completo con saldos de cuotapartes, cotización y compras/ventas. Ver la skill `bbva-custodia`
-y `navegador/LEEME-bbva-custodia.md`.
+en su Chrome (Inversiones → Resúmenes) y Claude corre `navegador/inversiones-bbva-lote.js` (todas las
+empresas) o `inversiones-bbva-capturar.js` (una) en esa pestaña, y `inversiones-bbva-bajar.js` en la pestaña
+de `bbva.docuprint.com`; después `node scripts/archivar-inversiones-bbva.js --unidad`. Cada PDF es un mes
+calendario completo con saldos de cuotapartes, cotización y compras/ventas. Ver la skill `inversiones-bbva`
+y `navegador/LEEME-inversiones-bbva.md`.
 
 ## Estado por banco (primera corrida real, 28-29/09/2026)
 

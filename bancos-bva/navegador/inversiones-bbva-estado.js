@@ -1,6 +1,6 @@
-// bbva-custodia-estado.js — consulta el avance del lote que arrancó bbva-custodia-lote.js (misma pestaña de BBVA).
+// inversiones-bbva-estado.js — consulta el avance del lote que arrancó inversiones-bbva-lote.js (misma pestaña de BBVA).
 // Sin PARAMS.desde devuelve solo el resumen; con PARAMS.desde/cantidad devuelve ese tramo de capturas para
-// pasarselo a bbva-custodia-bajar.js (de a ~120 para que la respuesta no sea enorme).
+// pasarselo a inversiones-bbva-bajar.js (de a ~120 para que la respuesta no sea enorme).
 const PARAMS = { desde: null, cantidad: 120 };
 
 (() => {
