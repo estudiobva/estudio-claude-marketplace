@@ -677,11 +677,12 @@ def _papel_liquidaciones():
     return sorted(cands)[-1] if cands else None
 
 
-def papel_pyp():
-    """Tasa de Publicidad y Propaganda y Marquesinas por mes tal como la tiene el papel de liquidaciones (hoja EERR,
-    valores calculados). Es el respaldo de los meses sin boleta: la fila Publicidad del EERR 2026 también suma
-    las compras de publicidad (van en su propia línea) y puede traer valores viejos del papel. Devuelve
-    {'Publicidad': [12], 'Marquesinas': [12], 'archivo': nombre} (None = el papel no tiene ese mes) o None si no hay papel."""
+def papel_eerr(conceptos):
+    """Filas de la hoja EERR del papel de liquidaciones del equipo (nunca el AUTOMATICO), valores calculados, un valor por
+    mes de MESES_AAAAMM (None = el papel no tiene ese mes). `conceptos` = {clave: etiqueta del papel}; la etiqueta
+    se compara sin mayúsculas y por prefijo ('Ventas exentas'). La columna de cada mes sale del encabezado de fecha
+    (los papeles de año calendario arrancan en 01/2026 y los de 12-2025 en 12/2025; si un encabezado se repite por
+    error de plantilla, vale la primera columna). Devuelve {clave: [12], 'archivo': nombre} o None si no hay papel."""
     arch = _papel_liquidaciones()
     if not arch:
         return None
@@ -692,8 +693,6 @@ def papel_pyp():
         filas = list(wb["EERR"].iter_rows(values_only=True))
     except Exception:
         return None
-    # columna de cada mes por el encabezado (los papeles de año calendario arrancan en 01/2026 y los de 12-2025 en 12/2025;
-    # si un encabezado se repite por error de plantilla, vale la primera columna)
     cols = {}
     for r in filas:
         if r and r[0] == "Concepto":
@@ -704,11 +703,19 @@ def papel_pyp():
     if not cols:
         return None
     out = {"archivo": os.path.basename(arch)}
-    for nombre in ("Publicidad", "Marquesinas"):
-        fila = next((r for r in filas if r and isinstance(r[0], str) and r[0].strip().lower() == nombre.lower()), None)
-        out[nombre] = [(fila[cols[m]] if fila and m in cols and cols[m] < len(fila) and isinstance(fila[cols[m]], (int, float)) else None)
-                       for m in MESES_AAAAMM]
+    for clave, etiqueta in conceptos.items():
+        et = etiqueta.strip().lower()
+        fila = next((r for r in filas if r and isinstance(r[0], str) and r[0].strip().lower().startswith(et)), None)
+        out[clave] = [(fila[cols[m]] if fila and m in cols and cols[m] < len(fila) and isinstance(fila[cols[m]], (int, float)) else None)
+                      for m in MESES_AAAAMM]
     return out
+
+
+def papel_pyp():
+    """Tasa de Publicidad y Propaganda y Marquesinas por mes tal como la tiene el papel de liquidaciones (hoja EERR).
+    Es el respaldo de los meses sin boleta: la fila Publicidad del EERR 2026 también suma las compras de publicidad
+    (van en su propia línea) y puede traer valores viejos del papel."""
+    return papel_eerr({"Publicidad": "Publicidad", "Marquesinas": "Marquesinas"})
 
 
 def papel_saldos():
