@@ -145,6 +145,11 @@ SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 FCI_SALDOS, FCI_REND, FCI_ARCH = fuentes.fci()
 SIND = fuentes.sindicatos_tys()
 BOL_PUB, BOL_MARQ, BOL_NOTAS, BOL_AVISOS = fuentes.boletas_tsh()
+PAPEL_PYP = fuentes.papel_pyp()
+# control de lo que el Balance copia del EERR contra el papel de liquidaciones (concepto del Balance -> etiqueta del papel)
+CTRL_PAPEL = {"Ventas exentas y no gravadas": "Ventas exentas", "Ventas gravadas": "Ventas gravadas", "IIBB": "IIBB",
+              "IVA Prorrateo": "IVA Prorrateo", "Seguridad e Higiene": "Seguridad e Higiene"}
+PAPEL_EERR = fuentes.papel_eerr(CTRL_PAPEL)
 PLAN_PEND, PLAN_DET, PLAN_INT = fuentes.planes()
 F931_CARGADOS = []
 F931_ULT = next(((m, x) for m in reversed(fuentes.MESES_AAAAMM) for x in [fuentes.f931(m)] if x), (None, None))
@@ -311,18 +316,23 @@ for e, n, f, fa, o, t in LINEAS:
         rr_linea(n, valores_compras(e), f, fa, o)
     elif t == "boleta":
         bol = BOL_PUB if e == "Publicidad" else BOL_MARQ
+        # respaldo de los meses sin boleta: la tasa del papel de liquidaciones (hoja EERR)
+        pp = PAPEL_PYP[e] if PAPEL_PYP else [None] * 12
         vals = meses_eerr(e) if e in LIQ else [None] * 12
         de_papel = []
         for i in range(12):
             if i >= HASTA:
-                vals[i] = None
-            elif bol[i] is not None:
+                continue
+            if bol[i] is not None:
                 vals[i] = round(bol[i], 2)
-            elif vals[i] not in (None, 0):
+            elif pp[i] not in (None, 0):
+                vals[i] = round(pp[i], 2)
                 de_papel.append(MESES[i])
         con_bol = [MESES[i] for i in range(HASTA) if bol[i] is not None]
         o2 = (f"Boletas: {', '.join(con_bol)}. " if con_bol else "Sin boletas en la unidad. ")
         o2 += (f"Del papel de liquidaciones (sin boleta): {', '.join(de_papel)}. " if de_papel else "")
+        if not PAPEL_PYP:
+            o2 += "Sin papel de liquidaciones: los meses sin boleta quedan en 0. "
         if BOL_AVISOS and e == "Publicidad":
             o2 += "Boletas sin importe legible (ver 'Origen por mes'): " + str(len(BOL_AVISOS)) + ". "
         rr_linea(n, vals, f, fa, o2 + o)
@@ -1112,6 +1122,38 @@ OG_CTRL_FIN = r - 1
 og.cell(r, 1, "Si da REVISAR: hay compras de la hoja que no llegaron al Balance (cuenta del Maestro sin línea, ver columna C) o la hoja cambió después de generar el Balance.").font = NOTA
 r += 2
 
+# Control de lo copiado del EERR contra el papel de liquidaciones del equipo (criterio 02/12: todo sale del papel final)
+og.cell(r, 1, "2c. Control contra el papel de liquidaciones: ventas, IIBB, IVA prorrateo y Seguridad e Higiene").font = B
+r += 1
+OG_PAP_INI, OG_PAP_FIN = r, r - 1
+if PAPEL_EERR:
+    og.cell(r, 1, f"Papel: {PAPEL_EERR['archivo']} (hoja EERR, nunca el AUTOMATICO). Solo se comparan los meses con ventas cargadas en el papel; "
+                  "si da REVISAR, el EERR 2026 tiene un valor viejo o distinto: rehacerlo con armado-eerr --pisar o corregir el papel.").font = NOTA
+    r += 1
+    encabezado(og, r, ["Mes", "Concepto", "", "Papel de liquidaciones", "Balance (Resumen Resultados)", "Diferencia", "Resultado"])
+    r += 1
+    OG_PAP_INI = r
+    for i in range(HASTA):
+        vx, vg = PAPEL_EERR["Ventas exentas y no gravadas"][i], PAPEL_EERR["Ventas gravadas"][i]
+        if not ((vx or 0) + (vg or 0)):
+            continue
+        for e in CTRL_PAPEL:
+            n_rr = next(n for ee, n, *_ in LINEAS if ee == e)
+            vp = PAPEL_EERR[e][i]
+            og.cell(r, 1, MESES[i])
+            og.cell(r, 2, n_rr)
+            num(og.cell(r, 4, round(vp or 0, 2)))
+            num(og.cell(r, 5, f"='Resumen Resultados'!{L(2 + i)}{RRF[n_rr]}"))
+            num(og.cell(r, 6, f"=E{r}-D{r}"))
+            og.cell(r, 7, f'=IF(ABS(F{r})<1,"OK","REVISAR")')
+            for c_ in range(1, 8):
+                og.cell(r, c_).border = CAJA
+            r += 1
+    OG_PAP_FIN = r - 1
+else:
+    og.cell(r, 1, "Sin papel de liquidaciones de la sociedad: no hay con qué comparar.").font = NOTA
+    r += 1
+r += 1
 og.cell(r, 1, "3. Otras fuentes").font = B
 r += 1
 og.cell(r, 1, "Matrícula Colegio (T&S): " + "; ".join(MATR_NOTAS))
@@ -1160,6 +1202,9 @@ CONTROLES = [
     ("Compras: hoja 'Compras portal iva' = CMV + gastos de compras (meses con REVISAR)",
      (f"=COUNTIF('Origen por mes'!G{OG_CTRL_INI}:G{OG_CTRL_FIN},\"REVISAR*\")" if OG_CTRL_FIN >= OG_CTRL_INI else "Sin meses con papel"),
      '=IF(OR(C{r}=0,C{r}="Sin meses con papel"),"OK","REVISAR")', "Ver 'Origen por mes', punto 2b: compras que no llegaron a ninguna línea del Balance."),
+    ("Ventas, IIBB, IVA prorrateo y S&H = papel de liquidaciones (meses con diferencia)",
+     (f"=COUNTIF('Origen por mes'!G{OG_PAP_INI}:G{OG_PAP_FIN},\"REVISAR\")" if (PAPEL_EERR and OG_PAP_FIN >= OG_PAP_INI) else "Sin papel"),
+     '=IF(OR(C{r}=0,C{r}="Sin papel"),"OK","REVISAR")', "Ver 'Origen por mes', punto 2c: el EERR 2026 tiene un valor distinto del papel del equipo."),
     ("Escala de Ganancias actualizada para el ejercicio", "=Ganancias!B19",
      '=IF(C{r}="SI","OK","PENDIENTE")', "Hoy usa la escala del balance 2025."),
     ("Reexpresión en moneda constante (RT 6 / RECPAM)", "Sin implementar",
