@@ -9,12 +9,12 @@ La sesión la abre una persona en su Chrome y Claude (Claude in Chrome) corre es
 3. Chrome tiene que permitir descargas múltiples para `bbva.docuprint.com` (se habilitó el 03/12/2026).
 
 ## Pasos (Claude)
-1. **Lote** — en la pestaña de BBVA, `bbva-custodia-lote.js` con `PARAMS = { cuits: [], desde: 'AAAAMM', hasta: 'AAAAMM' }`
+1. **Lote** — en la pestaña de BBVA, `inversiones-bbva-lote.js` con `PARAMS = { cuits: [], desde: 'AAAAMM', hasta: 'AAAAMM' }`
    (`cuits: []` = todas las empresas del selector). Devuelve enseguida; sigue solo (~20 s por empresa).
-2. **Avance** — `bbva-custodia-estado.js` sin `desde`: estado, empresas hechas, capturas y errores. Consultar cada 5–10 min.
-3. **Capturas** — cuando `estado` = `terminado`, `bbva-custodia-estado.js` con `desde: 0, 120, 240…` para traer las direcciones por tramos.
-4. **Descarga** — en la pestaña de docuprint, `bbva-custodia-bajar.js` con `LOTE.capturas` = cada tramo (cada captura trae su CUIT).
-5. **Archivo** — `node ~/bva-bancos/scripts/archivar-custodia-bbva.js --unidad` (mueve de Descargas a
+2. **Avance** — `inversiones-bbva-estado.js` sin `desde`: estado, empresas hechas, capturas y errores. Consultar cada 5–10 min.
+3. **Capturas** — cuando `estado` = `terminado`, `inversiones-bbva-estado.js` con `desde: 0, 120, 240…` para traer las direcciones por tramos.
+4. **Descarga** — en la pestaña de docuprint, `inversiones-bbva-bajar.js` con `LOTE.capturas` = cada tramo (cada captura trae su CUIT).
+5. **Archivo** — `node ~/bva-bancos/scripts/archivar-inversiones-bbva.js --unidad` (mueve de Descargas a
    `[Sociedad]/03-Bancos y Conciliaciones/BBVA/Inversiones/AAAA/`).
 6. **Cálculo** — `fci_banco.py` (fuera de este plugin, en ~/bva-playwright/scripts) toma esos PDF.
 

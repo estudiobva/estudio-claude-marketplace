@@ -1,10 +1,10 @@
-// bbva-custodia-lote.js — version "todas las sociedades de una vez" de bbva-custodia-capturar.js.
+// inversiones-bbva-lote.js — version "todas las sociedades de una vez" de inversiones-bbva-capturar.js.
 // Corre ADENTRO de la pestaña de BBVA net cash ya logueada por una persona (BBVA bloquea el login automatizado),
 // parada en Inversiones → Cuenta custodia → Resúmenes ("Consulta de E-resumen").
 //
 // Arranca un proceso que sigue solo dentro de la pagina y devuelve enseguida: recorre las empresas del selector
 // (todas, o las de PARAMS.cuits), abre cada cuenta custodia y junta la direccion de docuprint de cada mes del
-// periodo. El avance queda en window.__bvaLote; se consulta con bbva-custodia-estado.js.
+// periodo. El avance queda en window.__bvaLote; se consulta con inversiones-bbva-estado.js.
 // Unos 20 s por empresa (lo que tarda el banco en cargar cada lista).
 //
 // Antes de pegarlo se reemplaza la linea PARAMS (cuits: [] = todas las empresas que ve el usuario).

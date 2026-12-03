@@ -1,11 +1,11 @@
-// bbva-custodia-capturar.js — corre ADENTRO de la pestaña de BBVA net cash ya logueada (Claude in Chrome,
+// inversiones-bbva-capturar.js — corre ADENTRO de la pestaña de BBVA net cash ya logueada (Claude in Chrome,
 // javascript_tool), parada en Inversiones → Cuenta custodia → Resúmenes ("Consulta de E-resumen").
 // BBVA bloquea el ingreso automatizado (Akamai): el login lo hace una persona en su Chrome; esto solo navega.
 //
 // Antes de pegarlo se reemplaza la linea PARAMS. Elige la empresa por CUIT, abre cada cuenta custodia y,
 // por cada mes del periodo, toca el icono EXTRACTO capturando la direccion de bbva.docuprint.com que el
 // banco abriria en otra pestaña (no abre nada). Devuelve { cuit, empresa, cuentas, capturas: [{cuenta, periodo, url}] }.
-// La descarga se hace despues con bbva-custodia-bajar.js en una pestaña de bbva.docuprint.com.
+// La descarga se hace despues con inversiones-bbva-bajar.js en una pestaña de bbva.docuprint.com.
 // Relevado con Joaquin el 03/12/2026.
 const PARAMS = { cuit: 'CUIT_DE_11_DIGITOS', desde: 'AAAAMM', hasta: 'AAAAMM' };
 
