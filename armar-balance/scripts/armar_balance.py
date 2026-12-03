@@ -139,6 +139,14 @@ def obs_origen(nombre_liq):
             + (f"Sin dato en ningún papel (rojo): {', '.join(f_)}. " if f_ else ""))
 
 
+def pintar_nivel(fila_rr, i, nivel):
+    """Regla de colores (03/12/2026), igual para toda línea: fuente principal sin color, primer respaldo AMARILLO,
+    segundo respaldo NARANJA, sin dato en ninguna fuente ROJO."""
+    f_ = {2: COLOR_AUTO, 3: COLOR_TRAB, 0: COLOR_FALTA}.get(nivel)
+    if f_:
+        rr.cell(fila_rr, 2 + i).fill = f_
+
+
 COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto()
 MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
@@ -223,10 +231,11 @@ LINEAS = [
 
 rr = hoja("Resumen Resultados", "RESUMEN DE RESULTADOS — mensual (hoja de trabajo)",
           [40] + [14] * 12 + [14, 16, 60, 6, 40])
-rr["A4"] = ("Ventas, IIBB, prorrateo, Seguridad e Higiene y Publicidad: papel de liquidaciones del equipo (sin color). "
-            "AMARILLO = salió del papel AUTOMATICO; NARANJA = del papel de trabajo mensual (mes sin papel de liquidaciones); "
-            "ROJO = el mes tiene ventas pero el dato no está en ningún papel. No se lee el EERR. Gastos y CMV: papel mensual o libro del "
-            "Portal IVA con el Maestro; sueldos del F.931. Columna 'Ajustes' = hoja Ajustes. Toda línea debe tener Fuente.")
+rr["A4"] = ("Colores, igual en toda línea: sin color = fuente principal; AMARILLO = primer respaldo; NARANJA = segundo respaldo; "
+            "ROJO = el mes está liquidado y no hay dato (celda vacía o en 0, en cualquier línea). Ventas, IIBB, prorrateo y S&H: papel de liquidaciones del "
+            "equipo → AUTOMATICO → papel de trabajo mensual. CMV y gastos de compras: papel de trabajo mensual → libro del Portal IVA con el "
+            "Maestro. Publicidad y Marquesinas: boleta → papel de liquidaciones → AUTOMATICO / papel de trabajo. Sueldos (F.931), "
+            "sindicatos y matrícula (T&S) tienen una sola fuente. No se lee el EERR. Columna 'Ajustes' = hoja Ajustes.")
 rr["A4"].font = NOTA
 encabezado(rr, 5, ["Concepto"] + MESES + ["Ajustes", "Total ejercicio", "Fuente", "Fase", "Observaciones"])
 RRF = {}
@@ -284,7 +293,14 @@ for e, n, f, fa, o, t in LINEAS:
                 vals[i] = round(cmv_p[i], 2)
         libro = [MESES[i] for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]) if ORIGEN.get(m, ("",))[0] == "Libro"]
         o = (f"Del papel mensual: {', '.join(MESES_PAPEL)}. " if MESES_PAPEL else "") + (f"Del libro del Portal IVA (sin papel mensual): {', '.join(libro)}. " if libro else "") + o
+        sin = [MESES[i] for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]) if vals[i] is None and _mes_con_ventas(i)]
+        o = (f"Libro del Portal IVA = respaldo (amarillo). " if libro else "") + (f"Sin papel ni libro de compras (rojo): {', '.join(sin)}. " if sin else "") + o
         rr_linea(n, vals, f, fa, o)
+        for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]):
+            if ORIGEN.get(m, ("",))[0] == "Libro":
+                pintar_nivel(fila - 1, i, 2)
+            elif vals[i] is None and _mes_con_ventas(i):
+                pintar_nivel(fila - 1, i, 0)
 fila += 1
 
 rr_titulo("GASTOS")
@@ -312,8 +328,16 @@ for e, n, f, fa, o, t in LINEAS:
         rr_linea(n, vals, f, fa, o_liq + o)
         if e in LIQ:
             pintar_origen(e, fila - 1)
+        elif e == "Sueldos y Cargas Sociales":
+            for i in range(HASTA):
+                if vals[i] is None and _mes_con_ventas(i):
+                    pintar_nivel(fila - 1, i, 0)
     elif t == "gc":
-        rr_linea(n, valores_compras(e), f, fa, o)
+        vg = valores_compras(e)
+        rr_linea(n, vg, f, fa, o)
+        for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]):
+            if ORIGEN.get(m, ("",))[0] == "Libro" and vg[i]:
+                pintar_nivel(fila - 1, i, 2)
     elif t == "boleta":
         bol = BOL_PUB if e == "Publicidad" else BOL_MARQ
         # respaldo de los meses sin boleta: la tasa del papel de liquidaciones (hoja EERR)
@@ -336,12 +360,19 @@ for e, n, f, fa, o, t in LINEAS:
         if BOL_AVISOS and e == "Publicidad":
             o2 += "Boletas sin importe legible (ver 'Origen por mes'): " + str(len(BOL_AVISOS)) + ". "
         rr_linea(n, vals, f, fa, o2 + o)
-        if e in LIQ:  # solo los meses sin boleta conservan el color del papel
-            for i, (oo, _) in enumerate(fuentes.LIQ_ORIGEN[e][:HASTA]):
-                if bol[i] is None and oo == "AUTOMATICO":
-                    rr.cell(fila - 1, 2 + i).fill = COLOR_AUTO
-                elif bol[i] is None and oo == "TRABAJO":
-                    rr.cell(fila - 1, 2 + i).fill = COLOR_TRAB
+        # boleta (sin color) → papel de liquidaciones (amarillo) → AUTOMATICO / papel de trabajo (naranja) → rojo
+        org = fuentes.LIQ_ORIGEN.get(e, [("", None)] * 12)
+        recurrente = bool(con_bol) or any(x not in (None, 0) for x in pp[:HASTA])
+        for i in range(HASTA):
+            if bol[i] is not None:
+                continue
+            if vals[i] in (None, 0):
+                if recurrente and _mes_con_ventas(i):
+                    pintar_nivel(fila - 1, i, 0)
+            elif i in [MESES.index(x) for x in de_papel] or org[i][0] == "":
+                pintar_nivel(fila - 1, i, 2)
+            else:
+                pintar_nivel(fila - 1, i, 3)
     elif t == "planes":
         rr_linea(n, PLAN_INT, f, fa, o)
     elif t == "matr":
@@ -367,6 +398,21 @@ rr_linea("Resultados financieros y por tenencia (incl. RECPAM)", FCI_REND,
          "Reportes de FCI de DRIVE - FCI (hasta 06/2026); RECPAM pendiente")
 rr_linea("Otros ingresos", None, "Ajuste manual con respaldo", 4, "")
 rr.freeze_panes = "B6"
+
+# Sin dato = ROJO (03/12/2026): toda celda vacía o en 0 de un mes ya liquidado (con ventas) se pinta en rojo para
+# revisarla, en cualquier línea. Quedan afuera los totales, la amortización (sale del Anexo 1) y Otros ingresos (ajuste manual).
+_SIN_ROJO = {"Total ventas", "Total gastos", "Amortización bienes de uso", "Otros ingresos"}
+VACIAS_ROJO = 0
+for _n, _f in RRF.items():
+    if _n in _SIN_ROJO:
+        continue
+    for i in range(HASTA):
+        c = rr.cell(_f, 2 + i)
+        if isinstance(c.value, str) or not _mes_con_ventas(i):
+            continue
+        if (c.value is None or abs(c.value) < 0.005) and not c.fill.fill_type:
+            c.fill = COLOR_FALTA
+            VACIAS_ROJO += 1
 
 # ---- vínculos a la fuente (03/12/2026, opción A): cada importe abre el archivo de donde sale, en la celda cuando la hay.
 # Ruta RELATIVA a la carpeta del cierre (EERR 2026/Cierre MM-AAAA), así anda en Mac y en las PC con Windows.
@@ -1106,7 +1152,7 @@ for i, m in enumerate(fuentes.MESES_AAAAMM):
     src, nota = ORIGEN[m]
     og.cell(r, 1, MESES[i])
     c = og.cell(r, 2, {"Papel": "Papel de trabajo", "Libro": "Libro Portal IVA + Maestro"}.get(src, "Sin dato"))
-    c.fill = PatternFill("solid", fgColor="C6EFCE" if src == "Papel" else "FFE699" if src == "Libro" else "F8CBAD")
+    c.fill = PatternFill() if src == "Papel" else COLOR_AUTO if src == "Libro" else COLOR_FALTA
     og.cell(r, 3, nota)
     og.merge_cells(start_row=r, start_column=3, end_row=r, end_column=7)
     r += 1
