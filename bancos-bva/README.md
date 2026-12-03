@@ -7,6 +7,7 @@ estructura que **fisco-ar**: scripts de Playwright + skills que los usan.
 |---|---|
 | `bancos-setup` | Instala Playwright/Chromium y corre el diagnóstico (`scripts/doctor.js`). |
 | `cuadro-marcha-prestamos` | Cuadro de marcha (plan de cuotas) de los préstamos vigentes de todas las sociedades, banco por banco (`scripts/cuadro-marcha.js`), con planilla resumen. |
+| `inversiones-galicia` | Extractos mensuales de inversiones (FCI FIMA) de Galicia: posición de fin de mes por fondo y suscripciones/rescates (`scripts/inversiones-galicia.js`), archivados en `03-Bancos y Conciliaciones/GALICIA/Inversiones/[AAAA]/`. |
 | `descarga-extractos-bancarios` | Login al home banking de empresas, descarga, renombrado y archivado en `~/Documents/BVA-salidas/extractos/[Sociedad]/[BANCO]/[AAAA]/` (con `--unidad`, en `03-Bancos y Conciliaciones/[BANCO]/[AAAA]/`). |
 
 ```bash
@@ -26,8 +27,8 @@ Estructura:
 ```
 .claude-plugin/   plugin.json
 lib/              motor (bancos/, prestamos/, extractos.js, claves-bancos.js, rutas-bva.js, + vendorizados de fisco-ar)
-scripts/          extractos-banco.js, validar-ingreso.js, archivar-descargas.js, cuadro-marcha.js, banco-login.js, claves-bancos.js, doctor.js, control.js
-skills/           bancos-setup, cuadro-marcha-prestamos, descarga-extractos-bancarios
+scripts/          extractos-banco.js, validar-ingreso.js, archivar-descargas.js, cuadro-marcha.js, inversiones-galicia.js, banco-login.js, claves-bancos.js, doctor.js, control.js
+skills/           bancos-setup, cuadro-marcha-prestamos, descarga-extractos-bancarios, inversiones-galicia
 ```
 
 ## Salida
@@ -55,7 +56,24 @@ entra en su Chrome (usuario, claves y captcha a mano), Claude navega y descarga,
 | BBVA (Francés) | Queda en "Verificando tus credenciales" (antibots de Akamai) | **Claude in Chrome** |
 | Santander | `ERR_HTTP2_PROTOCOL_ERROR` al abrir el login | **Claude in Chrome** |
 | Patagonia | "Existe otra sesión activa para el mismo usuario" | revisar (validar de nuevo cuando nadie lo use) |
-| Galicia | Por sociedad: 2 entran, 44 "Tu clave está vencida", 4 rechazadas, 10 sin datos en el Excel | script las que entran; el resto, arreglar la clave primero |
+| Galicia | Por sociedad: 2 entran, 44 "Tu clave está vencida", 4 rechazadas, 10 sin datos en el Excel. **03/12/2026: era la lista equivocada** (ver abajo) | script |
+
+## Claves de Galicia (03/12/2026)
+
+El bloque Galicia de `Claves_Bancos.xlsx` tiene **dos listas lado a lado que no están
+alineadas por fila**: A–C sin encabezado (nombre completo / usuario / clave) y D–F
+("Sociedades / USUARIO / CONTRASEÑA"). Hasta la 0.4.0 se leía solo D–F, cuyos usuarios están
+vencidos (de ahí las "44 claves vencidas"). Desde la 0.5.0 `lib/claves-bancos.js` usa **A–C**
+(el nombre de la columna A se empareja con el CUIT por el Maestro) y D–F queda de respaldo; la
+credencial informa `lista: 'A-C' | 'D-F'`. Prueba del 03/12 con las 10 sociedades que cierran
+el 30/11: 9 entran a su empresa, 1 con el usuario bloqueado. Filas de A–C sin CUIT (nombre que
+el Maestro no reconoce) van por alias en `~/.fisco-ar/prestamos-alias.json`.
+
+## Inversiones de Galicia (FCI)
+
+`node scripts/inversiones-galicia.js --cuit=<CUIT> --desde=202508 --hasta=202607 --unidad`
+baja por mes el "Extracto de inversiones" (Cuentas → Resúmenes y extractos → Inversiones):
+posición de fin de mes por fondo y suscripciones/rescates. Ver la skill `inversiones-galicia`.
 
 ## Estado por banco (primera corrida real, 28-29/09/2026)
 

@@ -152,19 +152,32 @@ async function load() {
     // "Sociedades" este en la 1). Se valida y, si no cierra, se avisa en vez de
     // devolver una columna cualquiera como contraseña.
     const colSoc = (cSoc != null && datos.some(f => txt(f[cSoc]))) ? cSoc : 0;
+    // El bloque Galicia tiene DOS listas lado a lado, NO alineadas por fila (relevado 03/12/2026):
+    //   A-C (sin encabezado): nombre completo | usuario | clave  -> las VIGENTES
+    //   D-F ("Sociedades" | "USUARIO" | "CONTRASEÑA"): nombre corto | usuario | clave -> vencidas
+    // Se usa A-C (el nombre de la col. A se empareja con el CUIT por el Maestro de Sociedades);
+    // D-F queda solo de respaldo para la sociedad que no este en A-C.
+    let emparejar = null;
+    try { ({ emparejar } = require('./prestamos/sociedades')); } catch { /* sin Maestro: solo por nombre */ }
+    const cuitDe = (nombre) => { try { const s = emparejar && emparejar(nombre); return s && s.cuit ? [s.cuit] : []; } catch { return []; } };
+    const listaAC = datos.map(f => ({ sociedad: txt(f[0]), usuario: txt(f[1]), clave: txt(f[2]), lista: 'A-C' }))
+      .filter(g => g.sociedad && g.usuario && g.clave && colSoc !== 0 && cUsr !== 1);
+    for (const g of listaAC) g.cuits = cuitDe(g.sociedad);
+    galicia = listaAC;
     if (cUsr == null || cClv == null) {
-      avisoGalicia = 'No pude ubicar las columnas USUARIO/CONTRASEÑA del bloque Galicia ' +
+      if (!listaAC.length) avisoGalicia = 'No pude ubicar las columnas USUARIO/CONTRASEÑA del bloque Galicia ' +
                      'por su encabezado. Revisa el archivo: no adivino cual es la clave.';
     } else {
-      galicia = datos.map(f => ({
+      galicia = galicia.concat(datos.map(f => ({
         sociedad: txt(f[colSoc]),
         // CUIT(s) de la fila, si los trae (al 24/09/2026 el bloque Galicia NO trae CUIT:
         // la busqueda cae en nombre exacto o en lib/galicia-alias.json).
-        cuits: [...new Set(f.map((c, i) => (i === cUsr || i === cClv) ? '' : txt(c).replace(/\D/g, ''))
+        cuits: [...new Set(f.map((c, i) => (i === cUsr || i === cClv || i <= 2) ? '' : txt(c).replace(/\D/g, ''))
                            .filter(d => d.length === 11))],
         usuario: txt(f[cUsr]),
         clave: txt(f[cClv]),
-      })).filter(g => g.sociedad);
+        lista: 'D-F',
+      })).filter(g => g.sociedad));
     }
   }
 
@@ -196,9 +209,11 @@ async function buscar({ banco, sociedad, cuit } = {}) {
     // parecido (nombre corto contenido en el nombre largo de otra) entraria
     // con el usuario de OTRA sociedad.
     const c = String(cuit || '').replace(/\D/g, '');
-    let cand = c ? galicia.filter(g => g.cuits.includes(c)) : [];
+    // Primero la lista A-C (vigente); D-F solo si la sociedad no esta en A-C.
+    const preferirAC = (xs) => (xs.some(g => g.lista === 'A-C') ? xs.filter(g => g.lista === 'A-C') : xs);
+    let cand = c ? preferirAC(galicia.filter(g => g.cuits.includes(c))) : [];
     let por = 'CUIT';
-    if (!cand.length && sociedad) { cand = galicia.filter(g => norm(g.sociedad) === norm(sociedad)); por = 'nombre'; }
+    if (!cand.length && sociedad) { cand = preferirAC(galicia.filter(g => norm(g.sociedad) === norm(sociedad))); por = 'nombre'; }
     // Equivalencia explicita CUIT -> nombre en el archivo (lib/galicia-alias.json).
     if (!cand.length && c) {
       const alias = aliasGalicia()[c];
@@ -216,7 +231,7 @@ async function buscar({ banco, sociedad, cuit } = {}) {
       // El link de ingreso es el de la fila GALICIA del primer bloque.
       const fila = bancos.find(x => /GALICIA/.test(norm(x.banco)));
       return { banco: 'GALICIA', sociedad: g.sociedad, usuario: g.usuario, clave: g.clave,
-               link: fila ? fila.link : '', origen: 'galicia-por-sociedad', encontradaPor: por };
+               link: fila ? fila.link : '', origen: 'galicia-por-sociedad', encontradaPor: por, lista: g.lista };
     }
     if (cand.length > 1) {
       throw new Error(`${c ? `El CUIT ${c}` : `"${sociedad}"`} aparece en ${cand.length} filas del bloque Galicia: ` +
