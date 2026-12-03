@@ -88,10 +88,20 @@ const GALICIA = {
         : `GALICIA: ${soc.nombre} (${soc.cuit}) no esta entre las ${lista.length} empresas de este usuario.`);
     }
     await page.evaluate((n) => { const e = [...document.querySelectorAll('td > div')].find(x => x.textContent.trim() === n); e.click(); }, hits[0]);
+    // El encabezado corta los nombres largos en el medio ("SOY MAGA SOL BER...COMANDITA SIMPLE"):
+    // se acepta si coincide el principio y el final con la empresa elegida.
+    const norm = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+    const esLaElegida = (a) => {
+      if (deSoc(a)) return true;
+      const partes = norm(a).split(/\s*(?:\.\.\.|\u2026)\s*/);
+      if (partes.length !== 2 || partes[0].length < 6) return false;
+      const n = norm(hits[0]);
+      return n.startsWith(partes[0]) && n.endsWith(partes[1]);
+    };
     for (let i = 0; i < 30; i++) {
       await page.waitForTimeout(700);
       const a = await GALICIA.activa(page);
-      if (a && deSoc(a)) return a;
+      if (a && esLaElegida(a)) return a;
     }
     throw error('empresa_no_encontrada', `GALICIA: elegi "${hits[0]}" pero el banco no cambio de empresa.`);
   },
