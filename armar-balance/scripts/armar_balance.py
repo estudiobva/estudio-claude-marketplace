@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Libro de Balance (EECC) de una sociedad — prototipo (cierre del config "cierre", por defecto 30/11/2026).
 
-Uso: armar_balance.py <EERR.xlsx> <salida.xlsx> <config.json>
+Uso: armar_balance.py <salida.xlsx> <config.json>   (acepta también el formato viejo <EERR.xlsx> <salida> <config>, sin leer el EERR)
 La config (config/<sociedad>.json) trae los datos de la sociedad y el comparativo del balance legalizado anterior
 (si ya está transcripto); sin comparativo, esa columna queda vacía y marcada como pendiente.
-El EERR se lee con data_only (valores ya calculados por Excel).
+NO lee el EERR (02/12/2026): ventas, IIBB, IVA prorrateo, Seguridad e Higiene y Publicidad salen del papel de
+liquidaciones del equipo; si le falta el mes, del AUTOMATICO (celda amarilla); si el mes no está en ningún papel de
+liquidaciones, del papel de trabajo mensual (celda naranja). Compras: papel mensual o libro del mes con el Maestro.
 """
 import sys
+import collections
 from datetime import datetime, date
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -14,7 +17,7 @@ from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter as L
 
-EERR, OUT, CFGP = sys.argv[1], sys.argv[2], sys.argv[3]
+OUT, CFGP = (sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else (sys.argv[1], sys.argv[2])
 import os
 import json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -89,14 +92,10 @@ def entrada(c):
     c.fill = AMARILLO
 
 
-# ---------------------------------------------------------------- datos EERR
-src = openpyxl.load_workbook(EERR, data_only=True)
-se = src["EERR"]
-filas_eerr = {}
-for r in range(8, 70):
-    a = se.cell(r, 1).value
-    if a:
-        filas_eerr.setdefault(str(a).strip(), r)
+# ---------------------------------------------------------------- papel de liquidaciones (no el EERR)
+LIQ, LIQ_NOTAS = fuentes.liquidaciones()
+COLOR_AUTO = PatternFill("solid", fgColor="FFFF00")   # salió del papel AUTOMATICO
+COLOR_TRAB = PatternFill("solid", fgColor="F4B084")   # salió del papel de trabajo mensual (mes sin papel de liquidaciones)
 
 
 _HOY = date.today(); _MA = _HOY.year * 12 + _HOY.month - 2  # mes anterior al actual
@@ -105,17 +104,42 @@ HASTA = int(CFG.get("meses_cargados", sum(1 for y, m in _MES if f"{y}{m:02d}" <=
 
 
 def meses_eerr(nombre, hasta=HASTA, quitar=()):
-    r = filas_eerr[nombre]
-    out = []
-    for i in range(12):
-        v = se.cell(r, 2 + i).value
-        if i >= hasta or MESES[i] in quitar or not isinstance(v, (int, float)):
-            v = None
-        out.append(v)
-    return out
+    """Valores del papel de liquidaciones (equipo → AUTOMATICO → papel de trabajo). Ya no lee el EERR."""
+    v = LIQ.get(nombre, [None] * 12)
+    return [(v[i] if i < hasta and MESES[i] not in quitar and isinstance(v[i], (int, float)) else None) for i in range(12)]
 
 
-COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto(EERR)
+COLOR_FALTA = PatternFill("solid", fgColor="F8CBAD")  # mes con ventas pero sin el dato en ningún papel
+
+
+def _mes_con_ventas(i, nombre=None):
+    """El mes está liquidado: tiene ventas o, para las líneas de ventas, hay un mes posterior con ventas."""
+    hay = lambda k: any(isinstance(LIQ.get(c, [None] * 12)[k], (int, float)) and LIQ[c][k] for c in ("Ventas gravadas", "Ventas exentas y no gravadas"))
+    return any(hay(k) for k in range(i, HASTA))  # hay ventas ese mes o en uno posterior: el mes ya se liquidó
+
+
+def pintar_origen(nombre_liq, fila_rr):
+    """Pinta las celdas que no salieron del papel de liquidaciones del equipo (y en rojo las que faltan)."""
+    for i, (o, _) in enumerate(fuentes.LIQ_ORIGEN.get(nombre_liq, [])[:HASTA]):
+        if LIQ.get(nombre_liq, [None] * 12)[i] is None and _mes_con_ventas(i, nombre_liq):
+            rr.cell(fila_rr, 2 + i).fill = COLOR_FALTA
+        elif o == "AUTOMATICO":
+            rr.cell(fila_rr, 2 + i).fill = COLOR_AUTO
+        elif o == "TRABAJO":
+            rr.cell(fila_rr, 2 + i).fill = COLOR_TRAB
+
+
+def obs_origen(nombre_liq):
+    o = fuentes.LIQ_ORIGEN.get(nombre_liq, [])[:HASTA]
+    a = [MESES[i] for i, x in enumerate(o) if x[0] == "AUTOMATICO"]
+    t = [MESES[i] for i, x in enumerate(o) if x[0] == "TRABAJO"]
+    v = LIQ.get(nombre_liq, [None] * 12)
+    f_ = [MESES[i] for i in range(HASTA) if v[i] is None and _mes_con_ventas(i, nombre_liq)]
+    return ((f"AUTOMATICO (amarillo): {', '.join(a)}. " if a else "") + (f"Papel de trabajo mensual (naranja): {', '.join(t)}. " if t else "")
+            + (f"Sin dato en ningún papel (rojo): {', '.join(f_)}. " if f_ else ""))
+
+
+COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto()
 MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 FCI_SALDOS, FCI_REND, FCI_ARCH = fuentes.fci()
@@ -134,11 +158,11 @@ def valores_compras(e, hasta=HASTA):
 
 
 # ============================================================ Resumen Resultados
-PAPEL = f"Papel de liquidaciones del equipo (01-Impuestos Mensuales/202600-liquidaciones…{CORTO.upper()}.xlsx, hoja EERR), copiado del EERR 2026"
+PAPEL = f"Papel de liquidaciones del equipo (01-Impuestos Mensuales/AAAA00-liquidaciones…{CORTO.upper()}.xlsx, hoja EERR); sin el mes: AUTOMATICO (amarillo) o papel de trabajo mensual (naranja)"
 COMPRAS = ("Papel de trabajo mensual, hoja 'Compras portal iva', reclasificada con el Maestro de Proveedores, en "
            + ", ".join(MESES_PAPEL) + "; meses sin papel: libro de compras con el Maestro (ver 'Origen por mes')")
 CMV_F = ("Papel de trabajo mensual, hoja 'Compras portal iva': comprobantes de proveedores que el Maestro clasifica como CMV "
-         "(reclasificación desde cero, reunión 01/12). Meses sin papel: libro de compras con el Maestro (EERR 2026). Ver 'Origen por mes'")
+         "(reclasificación desde cero, reunión 01/12). Meses sin papel: libro del Portal IVA del mes con el Maestro. Ver 'Origen por mes'")
 F931 = "F.931 (02-Sueldos y F.931/AAAA): contribuciones antes de retenciones (acuerdo 01/12); cargas sociales a revisar con SETI"
 TYS = "Zetti T&S Gastos Varios (01-Impuestos Mensuales/AAAAMM/AAAAMM - ZETTI - GASTOS VARIOS.xlsx, hoja Resumen, concepto COLEGIO)"
 
@@ -194,9 +218,10 @@ LINEAS = [
 
 rr = hoja("Resumen Resultados", "RESUMEN DE RESULTADOS — mensual (hoja de trabajo)",
           [40] + [14] * 12 + [14, 16, 60, 6, 40])
-rr["A4"] = ("Fuentes acordadas el 12/11: gastos del papel de trabajo mensual (donde está clasificado), Matrícula de T&S, "
-            "FCI de DRIVE - FCI; ventas, IIBB, prorrateo y tasas del papel de liquidaciones; sueldos del F.931. "
-            "Columna 'Ajustes' = suma de la hoja Ajustes. Toda línea debe tener Fuente.")
+rr["A4"] = ("Ventas, IIBB, prorrateo, Seguridad e Higiene y Publicidad: papel de liquidaciones del equipo (sin color). "
+            "AMARILLO = salió del papel AUTOMATICO; NARANJA = del papel de trabajo mensual (mes sin papel de liquidaciones); "
+            "ROJO = el mes tiene ventas pero el dato no está en ningún papel. No se lee el EERR. Gastos y CMV: papel mensual o libro del "
+            "Portal IVA con el Maestro; sueldos del F.931. Columna 'Ajustes' = hoja Ajustes. Toda línea debe tener Fuente.")
 rr["A4"].font = NOTA
 encabezado(rr, 5, ["Concepto"] + MESES + ["Ajustes", "Total ejercicio", "Fuente", "Fase", "Observaciones"])
 RRF = {}
@@ -234,7 +259,8 @@ def rr_titulo(t):
 rr_titulo("INGRESOS")
 for e, n, f, fa, o, t in LINEAS:
     if t == "venta":
-        rr_linea(n, meses_eerr(e), f, fa, o)
+        rr_linea(n, meses_eerr(e), f, fa, obs_origen(e) + o)
+        pintar_origen(e, fila - 1)
 r1, r2 = RRF["Ventas exentas y no gravadas"], RRF["Ventas gravadas"]
 rr.cell(fila, 1, "Total ventas")
 for col in range(2, 16):
@@ -246,12 +272,13 @@ fila += 2
 rr_titulo("COSTO")
 for e, n, f, fa, o, t in LINEAS:
     if t == "compra":
-        vals = meses_eerr(e)
-        cmv_p = COMPRAS_V.get("CMV", [None] * 12)
+        vals = [None] * 12
+        cmv_p = COMPRAS_V.get("CMV", [0.0] * 12)
         for i, m in enumerate(fuentes.MESES_AAAAMM):
-            if i < HASTA and ORIGEN.get(m, ("",))[0] == "Papel":
+            if i < HASTA and ORIGEN.get(m, ("",))[0] in ("Papel", "Libro"):
                 vals[i] = round(cmv_p[i], 2)
-        o = (f"Del papel mensual: {', '.join(MESES_PAPEL)}; resto del libro con el Maestro. " if MESES_PAPEL else "Sin papel mensual clasificado: libro con el Maestro. ") + o
+        libro = [MESES[i] for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]) if ORIGEN.get(m, ("",))[0] == "Libro"]
+        o = (f"Del papel mensual: {', '.join(MESES_PAPEL)}. " if MESES_PAPEL else "") + (f"Del libro del Portal IVA (sin papel mensual): {', '.join(libro)}. " if libro else "") + o
         rr_linea(n, vals, f, fa, o)
 fila += 1
 
@@ -260,8 +287,9 @@ g_ini = fila
 for e, n, f, fa, o, t in LINEAS:
     if t == "gasto":
         vals = meses_eerr(e)
+        o_liq = obs_origen(e) if e in LIQ else ""
         if e == "Sueldos y Cargas Sociales":
-            # todos los meses desde el F.931 con las contribuciones ANTES de retenciones (acuerdo 01/12); sin F.931, el EERR
+            # todos los meses desde el F.931 con las contribuciones ANTES de retenciones (acuerdo 01/12); no se lee el EERR
             del_eerr, ret_tot = [], 0.0
             for i in range(HASTA):
                 x = fuentes.f931(fuentes.MESES_AAAAMM[i])
@@ -269,18 +297,21 @@ for e, n, f, fa, o, t in LINEAS:
                     vals[i] = round(x["costo_eerr"], 2)
                     F931_CARGADOS.append(f"{MESES[i]} {x['archivo']}")
                     ret_tot += (x.get("ret_ss") or 0) + (x.get("ret_os") or 0)
-                elif vals[i] not in (None, 0):
+                else:
+                    vals[i] = None
                     del_eerr.append(MESES[i])
             o = (f"F.931 (remuneración con ART + contribuciones 351/352 sin restar retenciones + 312 + 028): {len(F931_CARGADOS)} meses"
                  + (f"; retenciones S.S./O.S. no restadas en total {ret_tot:,.2f}" if ret_tot else "")
-                 + (f". Sin F.931, del EERR: {', '.join(del_eerr)}" if del_eerr else "")
+                 + (f". Sin F.931 en la unidad: {', '.join(del_eerr)}" if del_eerr else "")
                  + f". Cargado hasta {MESES[HASTA - 1]}; sindicatos en su línea; falta la información de SETI")
-        rr_linea(n, vals, f, fa, o)
+        rr_linea(n, vals, f, fa, o_liq + o)
+        if e in LIQ:
+            pintar_origen(e, fila - 1)
     elif t == "gc":
         rr_linea(n, valores_compras(e), f, fa, o)
     elif t == "boleta":
         bol = BOL_PUB if e == "Publicidad" else BOL_MARQ
-        vals = meses_eerr(e) if e in filas_eerr else [None] * 12
+        vals = meses_eerr(e) if e in LIQ else [None] * 12
         de_papel = []
         for i in range(12):
             if i >= HASTA:
@@ -295,6 +326,12 @@ for e, n, f, fa, o, t in LINEAS:
         if BOL_AVISOS and e == "Publicidad":
             o2 += "Boletas sin importe legible (ver 'Origen por mes'): " + str(len(BOL_AVISOS)) + ". "
         rr_linea(n, vals, f, fa, o2 + o)
+        if e in LIQ:  # solo los meses sin boleta conservan el color del papel
+            for i, (oo, _) in enumerate(fuentes.LIQ_ORIGEN[e][:HASTA]):
+                if bol[i] is None and oo == "AUTOMATICO":
+                    rr.cell(fila - 1, 2 + i).fill = COLOR_AUTO
+                elif bol[i] is None and oo == "TRABAJO":
+                    rr.cell(fila - 1, 2 + i).fill = COLOR_TRAB
     elif t == "planes":
         rr_linea(n, PLAN_INT, f, fa, o)
     elif t == "matr":
@@ -969,27 +1006,42 @@ assert fe["A32"].value.startswith("Aumento")
 assert sp["A10"].value.startswith("Créditos por Ventas") and sp["A27"].value.startswith("Otras Deudas")
 assert er["A17"].value == "RESULTADO DEL EJERCICIO" and er["A13"].value.startswith("Resultado Financiero")
 
-# ============================================================ Respaldos (copiados del EERR 2026)
-def copiar_valores(nombre_src, nombre_dst, nota):
-    s = src[nombre_src]
-    d = wb.create_sheet(nombre_dst)
-    d["A1"] = nota
-    d["A1"].font = NOTA
-    for row in s.iter_rows():
-        for c in row:
-            if c.value is not None:
-                n = d.cell(c.row + 1, c.column, c.value)
-                if isinstance(c.value, (int, float)):
-                    n.number_format = NUM
-    for col, dim in s.column_dimensions.items():
-        if dim.width:
-            d.column_dimensions[col].width = dim.width
-    d.sheet_view.showGridLines = False
-    return d
+# ============================================================ Respaldos (de las fuentes, no del EERR)
+ci = wb.create_sheet("Compras imputadas")
+ci["A1"] = "Respaldo: compras por proveedor y mes, reclasificadas con el Maestro de Proveedores (papel mensual o libro del Portal IVA del mes)."
+ci["A1"].font = NOTA
+encabezado(ci, 3, ["Proveedor", "Cuenta del Maestro", "Línea del Balance"] + MESES + ["Total"])
+_acc = collections.OrderedDict()
+for i, m in enumerate(fuentes.MESES_AAAAMM):
+    for concepto, costo, prov, cuenta in fuentes.DETALLE_COMPRAS.get(m, []):
+        _acc.setdefault((prov, str(cuenta or ""), concepto), [0.0] * 12)[i] += costo
+_r = 4
+for (prov, cuenta, concepto), vs in sorted(_acc.items(), key=lambda x: -abs(sum(x[1]))):
+    ci.cell(_r, 1, prov); ci.cell(_r, 2, cuenta); ci.cell(_r, 3, concepto)
+    for i, v in enumerate(vs):
+        if v:
+            num(ci.cell(_r, 4 + i, round(v, 2)))
+    num(ci.cell(_r, 16, f"=SUM(D{_r}:O{_r})"))
+    _r += 1
+for col, w in zip("ABC", (40, 30, 30)):
+    ci.column_dimensions[col].width = w
 
-copiar_valores("Compras imputadas", "Compras imputadas",
-               "Respaldo: copia en valores de la hoja 'Compras imputadas' del EERR 2026 (libro de compras × Maestro de Proveedores).")
-copiar_valores("Sueldos", "Sueldos", "Respaldo: copia en valores de la hoja 'Sueldos' del EERR 2026 (F.931).")
+su = wb.create_sheet("Sueldos")
+su["A1"] = "Respaldo: F.931 por mes (02-Sueldos y F.931/AAAA). Contribuciones antes de retenciones (Subtotal), acuerdo 01/12."
+su["A1"].font = NOTA
+encabezado(su, 3, ["Mes", "Archivo", "Remun. con ART", "351 (subtotal)", "352 (subtotal)", "312 L.R.T.", "028 Seguro de vida",
+                   "Retenciones S.S.", "Retenciones O.S.", "Costo del Balance", "Empleados"])
+for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]):
+    x = fuentes.f931(m)
+    if not x:
+        continue
+    _r = su.max_row + 1
+    for j, v in enumerate([MESES[i], x["archivo"], x["rem_art"], x["c351_bal"], x["c352_bal"], x["c312"], x["c028"],
+                           x.get("ret_ss"), x.get("ret_os"), x["costo_eerr"], x.get("empleados")]):
+        c = su.cell(_r, 1 + j, v)
+        if isinstance(v, float):
+            num(c)
+su.column_dimensions["B"].width = 40
 
 # ============================================================ Origen por mes
 og = hoja("Origen por mes", "ORIGEN DE LOS DATOS POR MES (gastos, CMV, Matrícula y FCI)", [12, 16, 46, 18, 18, 18, 60])
@@ -1001,8 +1053,8 @@ r += 1
 for i, m in enumerate(fuentes.MESES_AAAAMM):
     src, nota = ORIGEN[m]
     og.cell(r, 1, MESES[i])
-    c = og.cell(r, 2, "Papel de trabajo" if src == "Papel" else "Libro + Maestro")
-    c.fill = PatternFill("solid", fgColor="C6EFCE" if src == "Papel" else "FFE699")
+    c = og.cell(r, 2, {"Papel": "Papel de trabajo", "Libro": "Libro Portal IVA + Maestro"}.get(src, "Sin dato"))
+    c.fill = PatternFill("solid", fgColor="C6EFCE" if src == "Papel" else "FFE699" if src == "Libro" else "F8CBAD")
     og.cell(r, 3, nota)
     og.merge_cells(start_row=r, start_column=3, end_row=r, end_column=7)
     r += 1
@@ -1010,25 +1062,23 @@ og.cell(r, 1, "Reunión del 01/12: todas las compras salen de la hoja 'Compras p
               "(la clasificación del papel respalda la DDJJ de IVA y no se usa); los meses sin papel siguen con el libro de compras y el Maestro.").font = NOTA
 r += 2
 
-og.cell(r, 1, "2. Meses con papel: papel de trabajo vs libro + Maestro, por concepto").font = B
+og.cell(r, 1, "2. Papel de liquidaciones: de dónde sale cada mes de ventas, IIBB, prorrateo, Seguridad e Higiene y Publicidad").font = B
 r += 1
-encabezado(og, r, ["Mes", "Concepto", "", "Papel de trabajo", "Libro + Maestro", "Diferencia", "Observación"])
+encabezado(og, r, ["Concepto"] + MESES[:6] + [""])
 r += 1
-nombre_rr = {e: n for e, n, *_ in LINEAS}
-nombre_rr["CAMARA"] = "Cámara de Farmacias (cuota)"
-for m, conc, vp, vm in COMPARACION:
-    og.cell(r, 1, MESES[fuentes.MESES_AAAAMM.index(m)])
-    og.cell(r, 2, nombre_rr.get(conc, conc))
-    num(og.cell(r, 4, vp)); num(og.cell(r, 5, vm)); num(og.cell(r, 6, f"=D{r}-E{r}"))
-    if conc == "CMV":
-        ncr = NCR.get(m)
-        og.cell(r, 7, "El Balance usa la hoja Compras portal iva reclasificada; el EERR, el libro de compras")
-    elif abs(vp - vm) > 1:
-        og.cell(r, 7, "Distinta clasificación entre el papel y el Maestro")
-    for col in range(1, 8):
-        og.cell(r, col).border = CAJA
-    r += 1
-og.cell(r, 1, "CMV y gastos: en los meses con papel el Balance reclasifica desde cero la hoja 'Compras portal iva' con el Maestro de Proveedores (reunión 01/12); el EERR 2026 usa el libro de compras con el Maestro, por eso pueden diferir.").font = NOTA
+for c_ in ("Ventas gravadas", "Ventas exentas y no gravadas", "IIBB", "IVA Prorrateo", "Seguridad e Higiene", "Publicidad"):
+    for k in range(2):
+        og.cell(r, 1, c_ if k == 0 else "")
+        for j in range(6):
+            i = k * 6 + j
+            if i >= HASTA:
+                continue
+            o_, f_ = fuentes.LIQ_ORIGEN[c_][i]
+            cel = og.cell(r, 2 + j, f"{MESES[i]}: " + ("equipo" if (o_ == "" and LIQ[c_][i] is not None) else "AUTOMATICO" if o_ == "AUTOMATICO"
+                                                     else "papel de trabajo" if o_ == "TRABAJO" else "sin dato"))
+            cel.fill = COLOR_AUTO if o_ == "AUTOMATICO" else COLOR_TRAB if o_ == "TRABAJO" else PatternFill()
+        r += 1
+og.cell(r, 1, "Archivos: " + "; ".join(LIQ_NOTAS) + ". El Balance no lee el EERR (02/12): amarillo = AUTOMATICO, naranja = papel de trabajo mensual.").font = NOTA
 r += 2
 
 # Control de integridad (reunión 01/12): compras gravadas + exentas de la hoja = CMV + gastos de compras del Balance
@@ -1162,13 +1212,13 @@ INDICE = [
     ("Resumen Resultados", "Resultados mes por mes, con Fuente y Fase en cada línea", "Papel de liquidaciones, libro de compras + Maestro, F.931"),
     ("Resumen Patrimonial", "Saldos al cierre de cada cuenta, con Fuente, Fase y Estado", "Extractos, papel, SCT, Mis Facilidades, F.931, pedidos"),
     ("Clasificación gastos", "Línea de gastos → cuenta del Anexo 2 y % por función", "Criterio a estandarizar con el socio a cargo"),
-    ("Origen por mes", "De dónde sale cada mes de los gastos, comparación papel vs Maestro, CMV y NCR", "Papeles mensuales, EERR 2026, T&S, DRIVE - FCI"),
+    ("Origen por mes", "De dónde sale cada mes de los gastos, comparación papel vs Maestro, CMV y NCR", "Papeles de liquidaciones y mensuales, T&S, DRIVE - FCI"),
     ("Ajustes", "Cuadro de stock + ajustes manuales con estado", "Fase 4 (manual, con respaldo)"),
     ("Ganancias", "Determinación del impuesto", "A completar con el socio a cargo"),
     ("Controles", "Semáforo de cierre del balance", "Fórmulas sobre todo el libro"),
     ("C. RESPALDOS", "", ""),
-    ("Compras imputadas", "Compras por proveedor y mes", "EERR 2026 (valores)"),
-    ("Sueldos", "F.931 por mes", "EERR 2026 (valores)"),
+    ("Compras imputadas", "Compras por proveedor y mes", "Papel mensual / libro del Portal IVA × Maestro"),
+    ("Sueldos", "F.931 por mes", "PDF del F.931 (02-Sueldos y F.931)"),
 ]
 for i, (h, q, d) in enumerate(INDICE):
     r = 7 + i
