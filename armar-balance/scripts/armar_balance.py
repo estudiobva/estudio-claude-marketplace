@@ -232,7 +232,7 @@ LINEAS = [
 rr = hoja("Resumen Resultados", "RESUMEN DE RESULTADOS — mensual (hoja de trabajo)",
           [40] + [14] * 12 + [14, 16, 60, 6, 40])
 rr["A4"] = ("Colores, igual en toda línea: sin color = fuente principal; AMARILLO = primer respaldo; NARANJA = segundo respaldo; "
-            "ROJO = el mes está liquidado y el dato no está en ninguna fuente. Ventas, IIBB, prorrateo y S&H: papel de liquidaciones del "
+            "ROJO = el mes está liquidado y no hay dato (celda vacía o en 0, en cualquier línea). Ventas, IIBB, prorrateo y S&H: papel de liquidaciones del "
             "equipo → AUTOMATICO → papel de trabajo mensual. CMV y gastos de compras: papel de trabajo mensual → libro del Portal IVA con el "
             "Maestro. Publicidad y Marquesinas: boleta → papel de liquidaciones → AUTOMATICO / papel de trabajo. Sueldos (F.931), "
             "sindicatos y matrícula (T&S) tienen una sola fuente. No se lee el EERR. Columna 'Ajustes' = hoja Ajustes.")
@@ -398,6 +398,21 @@ rr_linea("Resultados financieros y por tenencia (incl. RECPAM)", FCI_REND,
          "Reportes de FCI de DRIVE - FCI (hasta 06/2026); RECPAM pendiente")
 rr_linea("Otros ingresos", None, "Ajuste manual con respaldo", 4, "")
 rr.freeze_panes = "B6"
+
+# Sin dato = ROJO (03/12/2026): toda celda vacía o en 0 de un mes ya liquidado (con ventas) se pinta en rojo para
+# revisarla, en cualquier línea. Quedan afuera los totales, la amortización (sale del Anexo 1) y Otros ingresos (ajuste manual).
+_SIN_ROJO = {"Total ventas", "Total gastos", "Amortización bienes de uso", "Otros ingresos"}
+VACIAS_ROJO = 0
+for _n, _f in RRF.items():
+    if _n in _SIN_ROJO:
+        continue
+    for i in range(HASTA):
+        c = rr.cell(_f, 2 + i)
+        if isinstance(c.value, str) or not _mes_con_ventas(i):
+            continue
+        if (c.value is None or abs(c.value) < 0.005) and not c.fill.fill_type:
+            c.fill = COLOR_FALTA
+            VACIAS_ROJO += 1
 
 # ---- vínculos a la fuente (03/12/2026, opción A): cada importe abre el archivo de donde sale, en la celda cuando la hay.
 # Ruta RELATIVA a la carpeta del cierre (EERR 2026/Cierre MM-AAAA), así anda en Mac y en las PC con Windows.
