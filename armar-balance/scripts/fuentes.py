@@ -687,6 +687,47 @@ def _norm_nombre(x):
     return _re.sub(r"\s+", " ", unicodedata.normalize("NFD", str(x)).encode("ascii", "ignore").decode()).strip().upper()
 
 
+def fci_banco():
+    """Rendimiento mensual de los FCI desde el Cuadro FCI banco (skill fci-cuadro-banco de bancos-bva), en
+    03-Bancos y Conciliaciones/FCI: bloque 'TOTAL FCI <SOCIEDAD>', columna 'Rendimiento mensual' (= Galicia + BBVA,
+    solo de los resumenes de inversiones del banco). El cuadro trae formulas sin valores guardados: se evaluan aca.
+    Devuelve (valores por mes del ejercicio o None, archivo o None, {indice_mes: (archivo, "'Cuadro FCI'!E<fila>")})."""
+    d = os.path.join(SOC_DIR, "03-Bancos y Conciliaciones", "FCI")
+    cands = [f for f in glob.glob(os.path.join(d, "*Cuadro FCI banco*.xlsx")) if not os.path.basename(f).startswith("~$")]
+    if not cands:
+        return [None] * len(MESES_AAAAMM), None, {}
+    exacto = [f for f in cands if os.path.basename(f).startswith(f"{MESES_AAAAMM[0]}-{MESES_AAAAMM[-1]}")]
+    arch = (exacto or sorted(cands, key=os.path.getmtime))[-1]
+    ws = openpyxl.load_workbook(arch)["Cuadro FCI"]
+    cache = {}
+
+    def ev(ref):
+        if ref in cache:
+            return cache[ref]
+        v = ws[ref].value
+        if isinstance(v, str) and v.startswith("="):
+            expr = _re.sub(r"\$?([A-Z]{1,2})\$?(\d+)", lambda m: repr(ev(m.group(1) + m.group(2)) or 0.0), v[1:])
+            v = eval(expr.replace("ROUND(", "round("), {"__builtins__": {}}, {"round": round})
+        cache[ref] = v if isinstance(v, (int, float)) else 0.0
+        return cache[ref]
+
+    tot = next((r for r in range(1, ws.max_row + 1) if str(ws.cell(r, 1).value or "").startswith("TOTAL FCI")), None)
+    vals, vinc = [None] * len(MESES_AAAAMM), {}
+    if tot is None:
+        return vals, arch, vinc
+    mes_ab = {m: f"{i + 1:02d}" for i, m in enumerate(["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"])}
+    for r in range(tot + 2, ws.max_row + 1):
+        m = _re.match(r"^([a-z]{3})-(\d\d)$", str(ws.cell(r, 1).value or ""))
+        if not m:
+            break
+        aaaamm = "20" + m.group(2) + mes_ab[m.group(1)]
+        if aaaamm in MESES_AAAAMM:
+            i = MESES_AAAAMM.index(aaaamm)
+            vals[i] = round(ev(f"E{r}"), 2)
+            vinc[i] = (arch, f"'Cuadro FCI'!E{r}")
+    return vals, arch, vinc
+
+
 def fci():
     """Saldo (valorización) y rendimiento mensual de los FCI de la sociedad por banco.
 

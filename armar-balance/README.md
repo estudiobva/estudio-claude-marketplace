@@ -6,7 +6,7 @@ Libro de Balance (EECC) prototipo por sociedad: Situación Patrimonial, Estado d
 |---|---|
 | `scripts/generar_lote.py` | Genera los Balances de las sociedades de la carpeta de configs (`EERR 2026/Config Balance` en la unidad). |
 | `scripts/armar_balance.py` | Un Balance: `armar_balance.py <salida.xlsx> <config.json>`. |
-| `scripts/fuentes.py` | Lectores de las fuentes de la unidad (papel mensual, T&S, DRIVE - FCI, planes, F.931, anticipos, DDJJ Ganancias). |
+| `scripts/fuentes.py` | Lectores de las fuentes de la unidad (papel mensual, T&S, Cuadro FCI banco para el rendimiento FCI, DRIVE - FCI para el saldo, planes, F.931, anticipos, DDJJ Ganancias). |
 | `scripts/pub-descarga.js` | Baja de PUB (ARCA) el PDF del balance presentado de un período. Solo lectura. |
 | `scripts/herramientas/` | `validar.py` y `calcular_eerr.py` (pycel, sin Excel), `chk_config.py` (control del comparativo transcripto), `zoom.py` (leer PDF escaneados). |
 

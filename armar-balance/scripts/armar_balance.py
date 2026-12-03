@@ -151,6 +151,8 @@ COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto()
 MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 FCI_SALDOS, FCI_REND, FCI_ARCH = fuentes.fci()
+# Rendimiento FCI (03/12/2026): sale SOLO del Cuadro FCI banco (resumenes de inversiones de Galicia y custodia de BBVA).
+FCIB_REND, FCIB_ARCH, FCIB_VINC = fuentes.fci_banco()
 SIND = fuentes.sindicatos_tys()
 BOL_PUB, BOL_MARQ, BOL_NOTAS, BOL_AVISOS = fuentes.boletas_tsh()
 PAPEL_PYP = fuentes.papel_pyp()
@@ -393,15 +395,17 @@ RRF["Total gastos"] = fila
 fila += 2
 
 rr_titulo("RESULTADOS FINANCIEROS Y OTROS")
-rr_linea("Resultados financieros y por tenencia (incl. RECPAM)", FCI_REND,
-         "Rendimiento de los FCI: 0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026, hoja Consolidado ($ Rendimiento) + RECPAM (el socio a cargo)", 2,
-         "Reportes de FCI de DRIVE - FCI (hasta 06/2026); RECPAM pendiente")
+rr_linea("Rendimiento FCI", FCIB_REND,
+         "Cuadro FCI banco (bancos-bva, fci-cuadro-banco): bloque TOTAL FCI, columna Rendimiento mensual = Galicia + BBVA, "
+         "solo de los resúmenes de inversiones del banco", 2,
+         (f"{os.path.basename(FCIB_ARCH)}" if FCIB_ARCH else
+          "Falta el Cuadro FCI banco en 03-Bancos y Conciliaciones/FCI: correr fci-cuadro-banco (no se usa DRIVE - FCI)"))
 rr_linea("Otros ingresos", None, "Ajuste manual con respaldo", 4, "")
 rr.freeze_panes = "B6"
 
 # Sin dato = ROJO (03/12/2026): toda celda vacía o en 0 de un mes ya liquidado (con ventas) se pinta en rojo para
 # revisarla, en cualquier línea. Quedan afuera los totales, la amortización (sale del Anexo 1) y Otros ingresos (ajuste manual).
-_SIN_ROJO = {"Total ventas", "Total gastos", "Amortización bienes de uso", "Otros ingresos"}
+_SIN_ROJO = {"Total ventas", "Total gastos", "Amortización bienes de uso", "Otros ingresos"} | ({"Rendimiento FCI"} if FCIB_ARCH else set())
 VACIAS_ROJO = 0
 for _n, _f in RRF.items():
     if _n in _SIN_ROJO:
@@ -454,6 +458,14 @@ for e, n, f, fa, o, t in LINEAS:
             c.hyperlink.tooltip = ("Ir a: " + os.path.basename(v[0]) + (f" → {v[1]}" if v[1] else ""))[:250]
             c.font = FONT_VINC
             N_VINC += 1
+_rf = RRF.get("Rendimiento FCI")
+for i, v in FCIB_VINC.items():
+    c = rr.cell(_rf, 2 + i)
+    if _rf and i < 12 and isinstance(c.value, (int, float)) and os.path.exists(v[0]):
+        c.hyperlink = _vinc(*v)
+        c.hyperlink.tooltip = ("Ir a: " + os.path.basename(v[0]) + f" → {v[1]}")[:250]
+        c.font = FONT_VINC
+        N_VINC += 1
 rr["A4"] = rr["A4"].value + " Los importes en azul subrayado abren el archivo de donde salen (en la celda exacta cuando la hay)."
 
 # ============================================================ Resumen Patrimonial
@@ -942,7 +954,7 @@ ER = [
     ("Gastos de Comercialización (Anexo 2)", f"=-'Anexo 2'!D{A2_TOT}", ER25[4], False),
     ("Gastos Financieros (Anexo 2)", f"=-'Anexo 2'!E{A2_TOT}", ER25[5], False),
     ("Ganancia (Pérdida) Ordinaria", "=B8+B9+B10+B11", ER25[6], True),
-    ("Resultado Financiero y por Tenencia (incl. RECPAM)", f"={RRO('Resultados financieros y por tenencia (incl. RECPAM)')}", ER25[7], False),
+    ("Resultado Financiero y por Tenencia (incl. RECPAM)", f"={RRO('Rendimiento FCI')}", ER25[7], False),
     ("Otros Ingresos", f"={RRO('Otros ingresos')}", ER25[8], False),
     ("Ganancia (Pérdida) del ejercicio antes de Impuesto a las Ganancias", "=B12+B13+B14", ER25[9], True),
     ("Impuesto a las Ganancias", "=-Ganancias!B21", ER25[10], False),
@@ -1253,7 +1265,7 @@ if BOL_AVISOS:
     r += 1
 og.cell(r, 1, "Sindicatos y obras sociales (T&S): " + ("; ".join(SIND_NOTAS) or "sin pagos de FATFA, OSPF ni ADEF"))
 r += 1
-og.cell(r, 1, "FCI (rendimiento y saldos): " + ", ".join(FCI_ARCH))
+og.cell(r, 1, "Rendimiento FCI: " + (os.path.basename(FCIB_ARCH) if FCIB_ARCH else "sin Cuadro FCI banco") + " · Saldos FCI: " + ", ".join(FCI_ARCH))
 r += 1
 og.cell(r, 1, f"Planes de facilidades ARCA: {os.path.basename(fuentes.PLANES or '(sin informe)')} (hojas PLANES VIGENTES y DETALLE CUOTAS)")
 
