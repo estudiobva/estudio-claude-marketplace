@@ -150,9 +150,8 @@ def pintar_nivel(fila_rr, i, nivel):
 COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto()
 MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
-FCI_SALDOS, FCI_REND, FCI_ARCH = fuentes.fci()
 # Rendimiento FCI (03/12/2026): sale SOLO del Cuadro FCI banco (resumenes de inversiones de Galicia y custodia de BBVA).
-FCIB_REND, FCIB_ARCH, FCIB_VINC = fuentes.fci_banco()
+FCIB_REND, FCIB_ARCH, FCIB_VINC, FCIB_SALDOS = fuentes.fci_banco()
 SIND = fuentes.sindicatos_tys()
 BOL_PUB, BOL_MARQ, BOL_NOTAS, BOL_AVISOS = fuentes.boletas_tsh()
 PAPEL_PYP = fuentes.papel_pyp()
@@ -515,13 +514,22 @@ for k, (cta, v25, obs) in enumerate(bancos, 2):
 NOM_FCI = {"FRANCES": "FCI BBVA (Francés)", "COMAFI": "FCI Comafi", "GALICIA": "FCI Galicia", "HSBC": "FCI HSBC"}
 fci25 = CFG.get("fci_2025", {})
 filas_b = []
-for k, banco in enumerate(sorted(set(FCI_SALDOS) | set(fci25)), 1):
-    sal = FCI_SALDOS.get(banco)
-    filas_b.append((f"b.{k}", NOM_FCI.get(banco, f"FCI {banco.title()}"), fci25.get(banco), "Extracto del FCI al cierre (acuerdo 12/11); lo cruza la auditoría", 1,
-                    sal and r2(sal[0]), sal and d_(sal[1]), (f"0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026/{sal[2]}" + ("" if "(hoja " in sal[2] else ", hoja Valorización Inversión")) if sal else "",
-                    "" if sal else "Sin reportes 2026 en DRIVE - FCI"))
+RP_VINC = {}
+# Saldo FCI (03/12/2026): sale SOLO del Cuadro FCI banco (saldo final del ultimo mes por banco = resumen de inversiones de
+# Galicia / cuenta custodia de BBVA). DRIVE - FCI ya no se usa. Sin cuadro, la fila queda Pendiente con el aviso.
+FUENTE_FCI = "Cuadro FCI banco (fci-cuadro-banco): saldo final al cierre por banco, de los resúmenes de inversiones del banco"
+_cuadro = os.path.basename(FCIB_ARCH) if FCIB_ARCH else ""
+for k, banco in enumerate(sorted(set(FCIB_SALDOS) | set(fci25)), 1):
+    sal = FCIB_SALDOS.get(banco)
+    filas_b.append((f"b.{k}", NOM_FCI.get(banco, f"FCI {banco.title()}"), fci25.get(banco), FUENTE_FCI, 1,
+                    sal and r2(sal[0]), sal and d_(sal[1]),
+                    f"03-Bancos y Conciliaciones/FCI/{_cuadro}, hoja Cuadro FCI, columna Saldo final" if sal else "",
+                    "" if sal else ("El cuadro no trae este banco" if FCIB_ARCH else "Falta el Cuadro FCI banco: correr fci-cuadro-banco")))
+    if sal and sal[2]:
+        RP_VINC[f"b.{k}"] = (FCIB_ARCH, sal[2])
 if not filas_b:
-    filas_b = [("b.1", "Fondos comunes de inversión", None, "Extracto del FCI al cierre (acuerdo 12/11)", 1, None, None, "", "Sin reportes 2026 en DRIVE - FCI para esta sociedad")]
+    filas_b = [("b.1", "Fondos comunes de inversión", None, FUENTE_FCI, 1, None, None, "",
+                "El Cuadro FCI banco no trae fondos" if FCIB_ARCH else "Falta el Cuadro FCI banco en 03-Bancos y Conciliaciones/FCI: correr fci-cuadro-banco")]
 
 G25 = CFG.get("ganancias_2025") or {}
 RET = CFG.get("retenciones_ganancias") or {}
@@ -628,6 +636,10 @@ for letra, rubro, cuentas in PAT:
         d = rp.cell(fila, 4, valor)
         entrada(d)
         num(d)
+        if cod in RP_VINC and isinstance(valor, (int, float)):
+            d.hyperlink = _vinc(*RP_VINC[cod])
+            d.hyperlink.tooltip = ("Ir a: " + os.path.basename(RP_VINC[cod][0]) + f" → {RP_VINC[cod][1]}")[:250]
+            d.font = FONT_VINC
         num(rp.cell(fila, 5, f'=SUMIFS(Ajustes!$F:$F,Ajustes!$D:$D,"Patrimonial",Ajustes!$E:$E,$A{fila},Ajustes!$I:$I,"<>Descartado")'))
         c = rp.cell(fila, 6, f"=N(D{fila})+E{fila}")
         num(c)
@@ -1265,7 +1277,7 @@ if BOL_AVISOS:
     r += 1
 og.cell(r, 1, "Sindicatos y obras sociales (T&S): " + ("; ".join(SIND_NOTAS) or "sin pagos de FATFA, OSPF ni ADEF"))
 r += 1
-og.cell(r, 1, "Rendimiento FCI: " + (os.path.basename(FCIB_ARCH) if FCIB_ARCH else "sin Cuadro FCI banco") + " · Saldos FCI: " + ", ".join(FCI_ARCH))
+og.cell(r, 1, "FCI (rendimiento y saldos): " + (os.path.basename(FCIB_ARCH) if FCIB_ARCH else "sin Cuadro FCI banco"))
 r += 1
 og.cell(r, 1, f"Planes de facilidades ARCA: {os.path.basename(fuentes.PLANES or '(sin informe)')} (hojas PLANES VIGENTES y DETALLE CUOTAS)")
 
