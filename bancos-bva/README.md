@@ -7,9 +7,9 @@ estructura que **fisco-ar**: scripts de Playwright + skills que los usan.
 |---|---|
 | `bancos-setup` | Instala Playwright/Chromium y corre el diagnóstico (`scripts/doctor.js`). |
 | `cuadro-marcha-prestamos` | Cuadro de marcha (plan de cuotas) de los préstamos vigentes de todas las sociedades, banco por banco (`scripts/cuadro-marcha.js`), con planilla resumen. |
-| `inversiones-galicia` | Extractos mensuales de inversiones (FCI FIMA) de Galicia: posición de fin de mes por fondo y suscripciones/rescates (`scripts/inversiones-galicia.js`), archivados en `03-Bancos y Conciliaciones/GALICIA/Inversiones/[AAAA]/`. |
+| `inversiones-galicia` | Extractos mensuales de inversiones (FCI FIMA) de Galicia: posición de fin de mes por fondo y suscripciones/rescates (`scripts/inversiones-galicia.js`), archivados en `03-Bancos y Conciliaciones/FCI/GALICIA/[AAAA]/`. |
 | `fci-cuadro-banco` | Cuadro mensual de FCI de una sociedad SOLO desde los resúmenes de inversiones (Galicia) y de cuenta custodia (BBVA): saldo inicial, compras, rescates, rendimiento, saldo final y cuotapartes, con controles y DRIVE - FCI de SOY solo como control (`scripts/fci/fci_banco.py`, Python). |
-| `inversiones-bbva` | Resúmenes mensuales de cuenta custodia (FCI FBA) de BBVA: saldos de cuotapartes con cotización y compras/ventas del mes. La persona entra a BBVA en su Chrome y Claude corre `navegador/inversiones-bbva-*.js` con Claude in Chrome; `scripts/archivar-inversiones-bbva.js` los archiva en `03-Bancos y Conciliaciones/BBVA/Inversiones/[AAAA]/`. |
+| `inversiones-bbva` | Resúmenes mensuales de cuenta custodia (FCI FBA) de BBVA: saldos de cuotapartes con cotización y compras/ventas del mes. La persona entra a BBVA en su Chrome y Claude corre `navegador/inversiones-bbva-*.js` con Claude in Chrome; `scripts/archivar-inversiones-bbva.js` los archiva en `03-Bancos y Conciliaciones/FCI/BBVA/[AAAA]/`. |
 | `descarga-extractos-bancarios` | Login al home banking de empresas, descarga, renombrado y archivado en `~/Documents/BVA-salidas/extractos/[Sociedad]/[BANCO]/[AAAA]/` (con `--unidad`, en `03-Bancos y Conciliaciones/[BANCO]/[AAAA]/`). |
 
 ```bash
@@ -96,7 +96,7 @@ y `navegador/LEEME-inversiones-bbva.md`.
 ## Cuadro FCI desde el banco (0.7.0, 03/12/2026)
 
 `python3 scripts/fci/fci_banco.py --cuit <CUIT> --desde AAAAMM --hasta AAAAMM` arma el cuadro mensual
-de FCI con los PDF de `GALICIA/Inversiones` y `BBVA|FRANCES/Inversiones`. Regla: el FCI sale solo del
+de FCI con los PDF de `FCI/GALICIA` y `FCI/BBVA` (desde 0.7.1 los resúmenes de inversiones se guardan en la carpeta FCI de la sociedad, junto al cuadro). Regla: el FCI sale solo del
 resumen de inversiones/custodia, nunca del extracto de cuenta corriente; si falta, ese banco queda sin
 datos y se avisa. DRIVE - FCI (SOY) solo como control. Requiere `pip install openpyxl pdfplumber`.
 Ver la skill `fci-cuadro-banco`.

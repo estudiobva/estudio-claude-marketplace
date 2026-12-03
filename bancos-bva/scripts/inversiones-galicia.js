@@ -16,8 +16,8 @@
  *                       de Galicia se entra una sola vez y se cambia de empresa.
  *   --desde / --hasta   AAAAMM o MM/AAAA (o --periodo). Maximo 24 meses.
  *   --sociedad-claves   Nombre de la sociedad en el bloque Galicia de Claves_Bancos.xlsx, si difiere.
- *   --unidad            Archiva en 03-Bancos y Conciliaciones/GALICIA/Inversiones/[AAAA]/.
- *                       Sin --unidad: ~/Documents/BVA-salidas/extractos/[soc]/GALICIA/Inversiones/[AAAA]/.
+ *   --unidad            Archiva en 03-Bancos y Conciliaciones/FCI/GALICIA/[AAAA]/.
+ *                       Sin --unidad: ~/Documents/BVA-salidas/extractos/[soc]/FCI/GALICIA/[AAAA]/.
  *   --entrar-con        Sociedad del bloque Galicia de Claves_Bancos.xlsx cuyo usuario se usa para
  *                       entrar a TODAS (un usuario multiempresa vigente cambia de empresa sin volver
  *                       a loguear). Sin esto se usa la fila de cada sociedad.
@@ -205,11 +205,10 @@ async function procesar(page, soc, periodos, tmp) {
 
   let dirBanco;
   if (UNIDAD) {
-    const c = ex.carpetaBanco(soc, 'GALICIA');
-    if (c.candidatas) throw error('sin_carpeta', `Hay varias carpetas de Galicia: ${c.candidatas.join(' | ')}.`);
-    dirBanco = path.join(c.dir, 'Inversiones');
+    // Los resumenes de inversiones van a la carpeta FCI de la sociedad (pedido de Joaquin, 03/12/2026).
+    dirBanco = path.join(soc.dir, ex.BANCOS_DIR, 'FCI', 'GALICIA');
   } else {
-    dirBanco = path.join(ex.carpetaSalida(ex.salidaBase(args['salida']), soc, 'GALICIA').dir, 'Inversiones');
+    dirBanco = path.join(ex.salidaBase(args['salida']), path.basename(soc.dir), 'FCI', 'GALICIA');
   }
   const baseSoc = UNIDAD ? soc.dir : ex.salidaBase(args['salida']);
 
@@ -293,7 +292,7 @@ async function procesar(page, soc, periodos, tmp) {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   console.log(JSON.stringify({ banco: 'GALICIA', seccion: 'Resúmenes y extractos > Inversiones', periodos: [periodos[0], periodos[periodos.length - 1]],
-                               destino: UNIDAD ? '03-Bancos y Conciliaciones/GALICIA/Inversiones/[AAAA]' : ex.salidaBase(args['salida']),
+                               destino: UNIDAD ? '03-Bancos y Conciliaciones/FCI/GALICIA/[AAAA]' : ex.salidaBase(args['salida']),
                                resultados }, null, 2));
   process.exit(resultados.some(r => r.error) ? 1 : 0);
 })();

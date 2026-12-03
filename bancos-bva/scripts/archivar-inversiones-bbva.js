@@ -17,8 +17,8 @@
  * Argumentos:
  *   --cuit        Solo esa(s) sociedad(es) (separadas por coma). Sin --cuit, todo lo que haya en Descargas.
  *   --origen      Carpeta donde buscar (default ~/Downloads).
- *   --unidad      Archiva en [Sociedad]/03-Bancos y Conciliaciones/BBVA/Inversiones/[AAAA]/.
- *                 Sin --unidad: ~/Documents/BVA-salidas/extractos/[Sociedad]/BBVA/Inversiones/[AAAA]/.
+ *   --unidad      Archiva en [Sociedad]/03-Bancos y Conciliaciones/FCI/BBVA/[AAAA]/.
+ *                 Sin --unidad: ~/Documents/BVA-salidas/extractos/[Sociedad]/FCI/BBVA/[AAAA]/.
  *   --dejar       No borra de Descargas lo archivado (por defecto se mueve).
  *
  * Nombre: [sociedad]_bbva_inversiones_[cuenta]_[AAAA-MM].pdf. Nunca pisa: mismo contenido = ya estaba;
@@ -56,11 +56,10 @@ for (const [cuit, lista] of Object.entries(porCuit)) {
     r.sociedad = soc.nombre;
     let dirBanco;
     if (UNIDAD) {
-      const c = ex.carpetaBanco(soc, 'BBVA');
-      if (c.candidatas) throw new Error(`Hay varias carpetas de BBVA: ${c.candidatas.join(' | ')}.`);
-      dirBanco = path.join(c.dir, 'Inversiones');
+      // Los resumenes de cuenta custodia van a la carpeta FCI de la sociedad (pedido de Joaquin, 03/12/2026).
+      dirBanco = path.join(soc.dir, ex.BANCOS_DIR, 'FCI', 'BBVA');
     } else {
-      dirBanco = path.join(ex.carpetaSalida(ex.salidaBase(args.salida), soc, 'BBVA').dir, 'Inversiones');
+      dirBanco = path.join(ex.salidaBase(args.salida), path.basename(soc.dir), 'FCI', 'BBVA');
     }
     const base = UNIDAD ? soc.dir : ex.salidaBase(args.salida);
     for (const f of lista) {
@@ -79,5 +78,5 @@ for (const [cuit, lista] of Object.entries(porCuit)) {
   resultados.push(r);
 }
 console.log(JSON.stringify({ banco: 'BBVA', documento: 'Resumen de cuenta custodia (Inversiones → Cuenta custodia → Resúmenes)',
-  destino: UNIDAD ? '03-Bancos y Conciliaciones/BBVA/Inversiones/[AAAA]' : ex.salidaBase(args.salida), resultados }, null, 2));
+  destino: UNIDAD ? '03-Bancos y Conciliaciones/FCI/BBVA/[AAAA]' : ex.salidaBase(args.salida), resultados }, null, 2));
 process.exit(resultados.some((r) => r.errores.length) ? 1 : 0);

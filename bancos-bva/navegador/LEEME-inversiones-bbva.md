@@ -15,7 +15,7 @@ La sesión la abre una persona en su Chrome y Claude (Claude in Chrome) corre es
 3. **Capturas** — cuando `estado` = `terminado`, `inversiones-bbva-estado.js` con `desde: 0, 120, 240…` para traer las direcciones por tramos.
 4. **Descarga** — en la pestaña de docuprint, `inversiones-bbva-bajar.js` con `LOTE.capturas` = cada tramo (cada captura trae su CUIT).
 5. **Archivo** — `node ~/bva-bancos/scripts/archivar-inversiones-bbva.js --unidad` (mueve de Descargas a
-   `[Sociedad]/03-Bancos y Conciliaciones/BBVA/Inversiones/AAAA/`).
+   `[Sociedad]/03-Bancos y Conciliaciones/FCI/BBVA/AAAA/`).
 6. **Cálculo** — `fci_banco.py` (fuera de este plugin, en ~/bva-playwright/scripts) toma esos PDF.
 
 ## Notas
