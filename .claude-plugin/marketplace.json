@@ -66,7 +66,7 @@
     {
       "name": "bancos-bva",
       "source": "./bancos-bva",
-      "description": "Descarga extractos bancarios del home banking de empresas con Playwright, los renombra y los archiva por sociedad, banco y año, y baja el cuadro de marcha de los préstamos vigentes y los extractos de inversiones (FCI) de Galicia y BBVA. En revisión: ver el estado por banco en su README.",
+      "description": "Descarga extractos bancarios del home banking de empresas con Playwright, los renombra y los archiva por sociedad, banco y año, y baja el cuadro de marcha de los préstamos vigentes y los extractos de inversiones (FCI) de Galicia y BBVA, con el cuadro mensual de FCI armado desde esos resúmenes. En revisión: ver el estado por banco en su README.",
       "category": "contabilidad"
     },
     {

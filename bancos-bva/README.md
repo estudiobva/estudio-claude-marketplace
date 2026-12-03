@@ -8,6 +8,7 @@ estructura que **fisco-ar**: scripts de Playwright + skills que los usan.
 | `bancos-setup` | Instala Playwright/Chromium y corre el diagnóstico (`scripts/doctor.js`). |
 | `cuadro-marcha-prestamos` | Cuadro de marcha (plan de cuotas) de los préstamos vigentes de todas las sociedades, banco por banco (`scripts/cuadro-marcha.js`), con planilla resumen. |
 | `inversiones-galicia` | Extractos mensuales de inversiones (FCI FIMA) de Galicia: posición de fin de mes por fondo y suscripciones/rescates (`scripts/inversiones-galicia.js`), archivados en `03-Bancos y Conciliaciones/GALICIA/Inversiones/[AAAA]/`. |
+| `fci-cuadro-banco` | Cuadro mensual de FCI de una sociedad SOLO desde los resúmenes de inversiones (Galicia) y de cuenta custodia (BBVA): saldo inicial, compras, rescates, rendimiento, saldo final y cuotapartes, con controles y DRIVE - FCI de SOY solo como control (`scripts/fci/fci_banco.py`, Python). |
 | `inversiones-bbva` | Resúmenes mensuales de cuenta custodia (FCI FBA) de BBVA: saldos de cuotapartes con cotización y compras/ventas del mes. La persona entra a BBVA en su Chrome y Claude corre `navegador/inversiones-bbva-*.js` con Claude in Chrome; `scripts/archivar-inversiones-bbva.js` los archiva en `03-Bancos y Conciliaciones/BBVA/Inversiones/[AAAA]/`. |
 | `descarga-extractos-bancarios` | Login al home banking de empresas, descarga, renombrado y archivado en `~/Documents/BVA-salidas/extractos/[Sociedad]/[BANCO]/[AAAA]/` (con `--unidad`, en `03-Bancos y Conciliaciones/[BANCO]/[AAAA]/`). |
 
@@ -29,7 +30,8 @@ Estructura:
 .claude-plugin/   plugin.json
 lib/              motor (bancos/, prestamos/, extractos.js, claves-bancos.js, rutas-bva.js, + vendorizados de fisco-ar)
 scripts/          extractos-banco.js, validar-ingreso.js, archivar-descargas.js, cuadro-marcha.js, inversiones-galicia.js, archivar-inversiones-bbva.js, banco-login.js, claves-bancos.js, doctor.js, control.js
-skills/           bancos-setup, cuadro-marcha-prestamos, descarga-extractos-bancarios, inversiones-galicia, inversiones-bbva
+skills/           bancos-setup, cuadro-marcha-prestamos, descarga-extractos-bancarios, inversiones-galicia, inversiones-bbva, fci-cuadro-banco
+scripts/fci/      fci_banco.py (cuadro FCI desde el banco), fci_rendimiento.py (lector de DRIVE - FCI, solo control)
 navegador/        inversiones-bbva-capturar.js, inversiones-bbva-lote.js, inversiones-bbva-estado.js, inversiones-bbva-bajar.js (corren en Chrome con Claude in Chrome)
 ```
 
@@ -90,6 +92,14 @@ empresas) o `inversiones-bbva-capturar.js` (una) en esa pestaña, y `inversiones
 de `bbva.docuprint.com`; después `node scripts/archivar-inversiones-bbva.js --unidad`. Cada PDF es un mes
 calendario completo con saldos de cuotapartes, cotización y compras/ventas. Ver la skill `inversiones-bbva`
 y `navegador/LEEME-inversiones-bbva.md`.
+
+## Cuadro FCI desde el banco (0.7.0, 03/12/2026)
+
+`python3 scripts/fci/fci_banco.py --cuit <CUIT> --desde AAAAMM --hasta AAAAMM` arma el cuadro mensual
+de FCI con los PDF de `GALICIA/Inversiones` y `BBVA|FRANCES/Inversiones`. Regla: el FCI sale solo del
+resumen de inversiones/custodia, nunca del extracto de cuenta corriente; si falta, ese banco queda sin
+datos y se avisa. DRIVE - FCI (SOY) solo como control. Requiere `pip install openpyxl pdfplumber`.
+Ver la skill `fci-cuadro-banco`.
 
 ## Estado por banco (primera corrida real, 28-29/09/2026)
 
