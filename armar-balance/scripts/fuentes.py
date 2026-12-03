@@ -218,8 +218,9 @@ def leer_papel_compras(path):
         if len(r) <= icuit or not hasattr(r[0], "year") or not _re.sub(r"\D", "", str(r[icuit] or "")):
             continue  # títulos, cuadros y totales (los comprobantes tienen fecha en la columna A)
         prov = str(r[iden] or "").strip()
-        neto = g(r, "TOTAL NETO GRAVADO") or sum(g(r, f"NETO GRAVADO IVA {a}") for a in alics)
-        costo = g(r, "IMPORTE NO GRAVADO") + g(r, "IMPORTE EXENTO") + g(r, "NETO GRAVADO IVA 0%") + neto
+        # "Total Neto Gravado" del Portal IVA YA incluye el neto al 0 %: no se suma dos veces (OSDE en Sanar 1 salía duplicada)
+        neto = g(r, "TOTAL NETO GRAVADO") or (sum(g(r, f"NETO GRAVADO IVA {a}") for a in alics) + g(r, "NETO GRAVADO IVA 0%"))
+        costo = g(r, "IMPORTE NO GRAVADO") + g(r, "IMPORTE EXENTO") + neto
         if abs(costo) < 0.005 and abs(g(r, "TOTAL IVA")) < 0.005:
             costo = g(r, "IMPORTE TOTAL") - sum(g(r, k) for k in perc)
         total += costo
@@ -522,7 +523,8 @@ def _ventas_de_hoja(wb):
         if not r or not hasattr(r[0], "year"):
             continue
         hay = True
-        neto = g(r, "TOTAL NETO GRAVADO") or sum(g(r, f"NETO GRAVADO IVA {a}") for a in ("2,5%", "5%", "10,5%", "21%", "27%"))
+        t_neto = g(r, "TOTAL NETO GRAVADO")  # incluye el neto al 0 %, que va a exentas: se resta para no contarlo en las dos
+        neto = (t_neto - g(r, "NETO GRAVADO IVA 0%")) if t_neto else sum(g(r, f"NETO GRAVADO IVA {a}") for a in ("2,5%", "5%", "10,5%", "21%", "27%"))
         gr += neto
         ex += g(r, "IMPORTE NO GRAVADO") + g(r, "IMPORTE EXENTO") + g(r, "NETO GRAVADO IVA 0%")
     return {"Ventas gravadas": gr, "Ventas exentas y no gravadas": ex} if hay else None
