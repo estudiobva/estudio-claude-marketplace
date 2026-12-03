@@ -368,6 +368,48 @@ rr_linea("Resultados financieros y por tenencia (incl. RECPAM)", FCI_REND,
 rr_linea("Otros ingresos", None, "Ajuste manual con respaldo", 4, "")
 rr.freeze_panes = "B6"
 
+# ---- vínculos a la fuente (03/12/2026, opción A): cada importe abre el archivo de donde sale, en la celda cuando la hay.
+# Ruta RELATIVA a la carpeta del cierre (EERR 2026/Cierre MM-AAAA), así anda en Mac y en las PC con Windows.
+import urllib.parse as _up
+_BASE_VINC = os.path.join(fuentes.EERR_2026, f"Cierre {_C.strftime('%m-%Y')}")
+FONT_VINC = Font(color="1F4E9D", underline="single")
+
+
+def _vinc(path, loc=None):
+    rel = os.path.relpath(path, _BASE_VINC).replace(os.sep, "/")
+    return _up.quote(rel) + (f"#{loc}" if loc else "")
+
+
+N_VINC = 0
+for e, n, f, fa, o, t in LINEAS:
+    if n not in RRF:
+        continue
+    r_ = RRF[n]
+    for i in range(min(HASTA, 12)):
+        c = rr.cell(r_, 2 + i)
+        if not isinstance(c.value, (int, float)) or not c.value:
+            continue
+        v = None
+        if t in ("compra", "gc"):
+            v = fuentes.VINCULO.get(("COMPRAS", i))
+        elif e == "Sueldos y Cargas Sociales":
+            x = fuentes.f931(fuentes.MESES_AAAAMM[i])
+            v = (os.path.join(fuentes.SUELDOS_DIR, fuentes.MESES_AAAAMM[i][:4], x["archivo"]), None) if x else None
+        elif t == "boleta":
+            v = fuentes.VINCULO.get(("PUB" if e == "Publicidad" else "MARQ", i)) or fuentes.VINCULO.get((e, i))
+        elif t == "matr":
+            v = fuentes.VINCULO.get(("MATR", i))
+        elif t == "sind":
+            v = fuentes.VINCULO.get(("SIND", i))
+        else:
+            v = fuentes.VINCULO.get((e, i))
+        if v and v[0] and os.path.exists(v[0]):
+            c.hyperlink = _vinc(*v)
+            c.hyperlink.tooltip = ("Ir a: " + os.path.basename(v[0]) + (f" → {v[1]}" if v[1] else ""))[:250]
+            c.font = FONT_VINC
+            N_VINC += 1
+rr["A4"] = rr["A4"].value + " Los importes en azul subrayado abren el archivo de donde salen (en la celda exacta cuando la hay)."
+
 # ============================================================ Resumen Patrimonial
 from datetime import date
 EXTR = f"Extracto bancario: saldo al {CIERRE} (03-Bancos y Conciliaciones/[BANCO])"

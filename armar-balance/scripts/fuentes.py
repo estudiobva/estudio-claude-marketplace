@@ -287,6 +287,12 @@ def compras_por_concepto(eerr_path=None):
         papel[i] = agg
         DETALLE_COMPRAS[m] = datos
         CONTROL_COMPRAS[m] = (tot, dict(agg), os.path.basename(p))
+        try:
+            hj = next((n for n in openpyxl.load_workbook(p, read_only=True).sheetnames
+                       if "compra" in n.lower() and "portal" in n.lower()), None)
+        except Exception:
+            hj = None
+        VINCULO[("COMPRAS", i)] = (p, f"'{hj}'!A1" if hj else None)
         rel = os.path.relpath(p, _mes_dir(m))
         txt = ("hoja Compras portal iva reclasificada con el Maestro de Proveedores" if src == "Papel"
                else "libro del Portal IVA reclasificado con el Maestro (no hay papel de trabajo del mes)")
@@ -381,6 +387,7 @@ def boletas_tsh():
                 vistos.add(clave)
                 dest = pub if tipo == "pub" else marq
                 dest[i] = (dest[i] or 0.0) + imp
+                VINCULO.setdefault(("PUB" if tipo == "pub" else "MARQ", i), (p, None))
                 notas.append(f"{m}: {'PyP' if tipo == 'pub' else 'Marquesina'} {imp:,.2f} ({f})")
     return pub, marq, notas, avisos
 
@@ -395,6 +402,11 @@ LIQ_CONC = {"VENTAS EXENTAS": "Ventas exentas y no gravadas", "VENTAS EXENTAS Y 
             "SEGURIDAD E HIGIENE": "Seguridad e Higiene", "PUBLICIDAD": "Publicidad"}
 CERO_ES_FALTA = ("Ventas exentas y no gravadas", "Ventas gravadas", "IIBB")  # en estos, 0 = mes sin cargar
 LIQ_ORIGEN = {}  # concepto -> [12 x (origen, archivo)]: origen "" (papel del equipo) | "AUTOMATICO" | "TRABAJO"
+# Vínculos a la fuente (03/12/2026): (clave, índice de mes) -> (archivo, celda o None). Claves: concepto del papel de
+# liquidaciones, "COMPRAS", "PUB", "MARQ", "MATR", "SIND". armar_balance los pone como hipervínculo en cada importe.
+VINCULO = {}
+_CELDA_LIQ = {}   # (archivo, aaaamm, concepto) -> "'EERR'!B9"
+_CELDA_TRAB = {}  # (archivo, concepto) -> "'hoja'!C8"
 
 
 def _papeles_liquidaciones():
@@ -442,6 +454,8 @@ def _leer_hoja_eerr_liq(path):
         for c, p in cols.items():
             v = ev.cell(r, c).value
             if isinstance(v, (int, float)):
+                if (p, lab) not in out:
+                    _CELDA_LIQ[(path, p, lab)] = f"'{h}'!{openpyxl.utils.get_column_letter(c)}{r}"
                 out.setdefault((p, lab), round(float(v), 2))
     return out
 
@@ -475,31 +489,38 @@ def papel_trabajo_liq(aaaamm):
                     if not isinstance(x, str):
                         continue
                     t = _sin_tildes(x).strip().upper()
+                    loc = f"'{n}'!{openpyxl.utils.get_column_letter(j + 1)}{i + 1}"
                     if t == "TOTAL VENTAS" and "Ventas gravadas" not in d:          # cuadro de 'Ventas portal iva'
                         nums = [y for y in r[j + 1:] if isinstance(y, (int, float))]
                         if len(nums) >= 2:
                             d["Ventas gravadas"], d["Ventas exentas y no gravadas"] = nums[0], nums[1]
+                            _CELDA_TRAB[(p, "Ventas gravadas")] = _CELDA_TRAB[(p, "Ventas exentas y no gravadas")] = loc
                     elif t == "NETO GRAVADO" and j + 1 < len(r) and _sin_tildes(str(r[j + 1] or "")).strip().upper() == "EXENTO" \
                             and "Ventas gravadas" not in d and i + 1 < len(rows):      # hoja tasas-IIBB
                         sig = rows[i + 1]
                         if isinstance(sig[j], (int, float)) and isinstance(sig[j + 1], (int, float)):
                             d["Ventas gravadas"], d["Ventas exentas y no gravadas"] = sig[j], sig[j + 1]
+                            _CELDA_TRAB[(p, "Ventas gravadas")] = _CELDA_TRAB[(p, "Ventas exentas y no gravadas")] = loc
                     elif t.startswith("IMP DET IIBB") and "IIBB" not in d:
                         izq = [y for y in r[:j] if isinstance(y, (int, float))]
                         if izq:
                             d["IIBB"] = izq[-1]
+                            _CELDA_TRAB[(p, "IIBB")] = loc
                     elif t.startswith("IVA SERVICIOS NO COMPUTABLE") and "IVA Prorrateo" not in d:
                         v = _num_tras(r, j)
                         if v is not None:
                             d["IVA Prorrateo"] = v
+                            _CELDA_TRAB[(p, "IVA Prorrateo")] = loc
                     elif (t.startswith("SEH") or t.startswith("SEGURIDAD E HIGIENE")) and "Seguridad e Higiene" not in d and n.lower().startswith("tasas"):
                         izq = [y for y in r[:j] if isinstance(y, (int, float))]
                         if izq:
                             d["Seguridad e Higiene"] = izq[-1] + sum(y for y in r[j + 1:] if isinstance(y, (int, float)))
+                            _CELDA_TRAB[(p, "Seguridad e Higiene")] = loc
         if "Ventas gravadas" not in d:
             v = _ventas_de_hoja(wb)
             if v:
                 d.update(v)
+                _CELDA_TRAB[(p, "Ventas gravadas")] = _CELDA_TRAB[(p, "Ventas exentas y no gravadas")] = "'Ventas portal iva'!A1"
         if d:
             return {k: round(float(v), 2) for k, v in d.items()}, p
     return {}, None
@@ -561,6 +582,11 @@ def liquidaciones():
                     vals[c][i], LIQ_ORIGEN[c][i] = t[c], ("TRABAJO", pt)
                 elif e is not None and c not in CERO_ES_FALTA:
                     vals[c][i], LIQ_ORIGEN[c][i] = e[0], ("", e[1])
+    for c in vals:
+        for i, m in enumerate(MESES_AAAAMM):
+            o, p = LIQ_ORIGEN[c][i]
+            if p and vals[c][i] is not None:
+                VINCULO[(c, i)] = (p, _CELDA_TRAB.get((p, c)) if o == "TRABAJO" else _CELDA_LIQ.get((p, m, c)))
     notas = ([f"papel del equipo: {os.path.relpath(p, IMP)}" for p in arch_eq] +
              [f"AUTOMATICO: {os.path.relpath(p, IMP)}" for p in arch_auto])
     return vals, notas
@@ -576,8 +602,9 @@ def matricula_tys():
             continue
         wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
         tot = 0.0
-        for r in wb["Resumen"].iter_rows(values_only=True):
+        for k_, r in enumerate(wb["Resumen"].iter_rows(values_only=True), 1):
             if len(r) > 3 and isinstance(r[1], str) and r[1].lower().startswith("matricula") and isinstance(r[3], (int, float)):
+                VINCULO.setdefault(("MATR", i), (f, f"'Resumen'!D{k_}"))
                 tot += r[3]
                 notas.append(f"{m}: {r[0]} {r[3]:,.2f}")
         out[i] = tot
@@ -604,9 +631,10 @@ def sindicatos_mes():
             continue
         wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
         t = 0.0
-        for r in wb["Resumen"].iter_rows(values_only=True):
+        for k_, r in enumerate(wb["Resumen"].iter_rows(values_only=True), 1):
             k = _sind_concepto(r[0]) if r and isinstance(r[0], str) else None
             if k and len(r) > 3 and isinstance(r[3], (int, float)):
+                VINCULO.setdefault(("SIND", i), (f, f"'Resumen'!D{k_}"))
                 por[k][i] = (por[k][i] or 0) + r[3]
                 t += r[3]
                 notas.append(f"{m}: {r[0].strip()} {r[3]:,.2f}")
