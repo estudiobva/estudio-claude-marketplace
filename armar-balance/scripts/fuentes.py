@@ -242,71 +242,61 @@ def leer_papel_compras(path):
 CONTROL_COMPRAS = {}  # aaaamm -> (total de la hoja Compras portal iva, {concepto: importe}, archivo)
 
 
-def compras_por_concepto(eerr_path):
-    """{concepto EERR: [12 meses]}, origen por mes y controles."""
-    CONTROL_COMPRAS.clear()
-    wb = openpyxl.load_workbook(eerr_path, data_only=True)
-    ws = wb["Compras imputadas"]
-    hdr = [c.value for c in ws[1]]
-    col_mes = {}
-    for j, v in enumerate(hdr):
-        if isinstance(v, str) and "/" in v and len(v) == 7:
-            mm, aaaa = v.split("/")
-            col_mes[aaaa + mm] = j
-    maestro = collections.defaultdict(lambda: [0.0] * 12)
-    maestro_prov = collections.defaultdict(lambda: [0.0] * 12)
-    excluidos = collections.defaultdict(float)
-    for r in ws.iter_rows(min_row=2, values_only=True):
-        rubro = r[3]
-        if not rubro:
+def _libro_compras_mes(aaaamm):
+    """Libro IVA Compras del Portal IVA guardado en la carpeta del mes (o su subcarpeta IVA)."""
+    d = _mes_dir(aaaamm)
+    if not d:
+        return None
+    for base in (os.path.join(d, "IVA"), d):
+        if not os.path.isdir(base):
             continue
-        concepto = RUBRO_MAESTRO.get(rubro, rubro)
-        for i, m in enumerate(MESES_AAAAMM):
-            v = r[col_mes[m]] if m in col_mes else None
-            if isinstance(v, (int, float)):
-                maestro[concepto][i] += v
-                maestro_prov[(concepto, str(r[1]))][i] += v
+        fs = sorted(f for f in os.listdir(base) if f.lower().endswith(".xlsx") and not f.startswith("~$")
+                    and _re.search(r"portal[ _]iva", f.lower()) and "compras" in f.lower() and "clasificado" not in f.lower())
+        if fs:
+            return os.path.join(base, fs[0])
+    return None
 
-    papel = {}
-    origen = {}
+
+def compras_por_concepto(eerr_path=None):
+    """{concepto EERR: [12 meses]}, origen por mes y detalle por comprobante. NO lee el EERR (02/12/2026):
+    mes con papel mensual → hoja 'Compras portal iva' reclasificada con el Maestro; sin papel → libro del Portal IVA
+    del mes reclasificado con el Maestro (trae las NCR si el libro las tiene)."""
+    CONTROL_COMPRAS.clear()
+    DETALLE_COMPRAS.clear()
+    papel, origen = {}, {}
     for i, m in enumerate(MESES_AAAAMM):
-        ps = _papeles_mes(m)
-        if not ps:
-            origen[m] = ("Maestro", "no hay papel de trabajo del mes en la carpeta")
-            continue
-        datos, nota, p, notas = None, "", None, []
-        for cand in ps:  # el primero que tenga la hoja de compras clasificada
+        datos, nota, p, tot, notas, src = None, "", None, None, [], "Papel"
+        for cand in _papeles_mes(m):  # el primero que tenga la hoja de compras
             d_, n_, t_ = leer_papel_compras(cand)
             if d_ is not None:
-                datos, nota, p, tot_hoja = d_, n_, cand, t_
+                datos, nota, p, tot = d_, n_, cand, t_
                 break
             notas.append(f"{os.path.basename(cand)}: {n_}")
         if datos is None:
-            origen[m] = ("Maestro", "; ".join(notas))
+            lib = _libro_compras_mes(m)
+            if lib:
+                d_, n_, t_ = leer_papel_compras(lib)
+                if d_ is not None:
+                    datos, nota, p, tot, src = d_, n_, lib, t_, "Libro"
+        if datos is None:
+            origen[m] = ("Sin dato", "; ".join(notas) or "no hay papel de trabajo ni libro de compras del mes")
             continue
         agg = collections.defaultdict(float)
         for concepto, costo, *_ in datos:
             agg[concepto] += costo
-        papel[i] = (agg, datos)
-        CONTROL_COMPRAS[m] = (tot_hoja, dict(agg), os.path.basename(p))
+        papel[i] = agg
+        DETALLE_COMPRAS[m] = datos
+        CONTROL_COMPRAS[m] = (tot, dict(agg), os.path.basename(p))
         rel = os.path.relpath(p, _mes_dir(m))
-        origen[m] = ("Papel", f"{rel}, hoja Compras portal iva reclasificada con el Maestro de Proveedores" + (f" — {nota}" if nota else ""))
+        txt = ("hoja Compras portal iva reclasificada con el Maestro de Proveedores" if src == "Papel"
+               else "libro del Portal IVA reclasificado con el Maestro (no hay papel de trabajo del mes)")
+        origen[m] = (src, f"{rel}, {txt}" + (f" — {nota}" if nota else ""))
+    conceptos = {c for agg in papel.values() for c in agg}
+    valores = {c: [papel[i].get(c, 0.0) if i in papel else 0.0 for i in range(12)] for c in conceptos}
+    return valores, origen, []
 
-    conceptos = set(maestro) | {c for agg, _ in papel.values() for c in agg}
-    valores = {}
-    for c in conceptos:
-        fila = []
-        for i in range(12):
-            if i in papel:
-                fila.append(papel[i][0].get(c, 0.0))
-            else:
-                fila.append(maestro[c][i] if maestro.get(c) else 0.0)
-        valores[c] = fila
-    comparacion = []  # meses con papel: papel vs Maestro por concepto
-    for i, (agg, _) in sorted(papel.items()):
-        for c in sorted(set(agg) | {k for k in maestro if maestro[k][i]}):
-            comparacion.append((MESES_AAAAMM[i], c, agg.get(c, 0.0), maestro[c][i] if c in maestro else 0.0))
-    return valores, origen, comparacion
+
+DETALLE_COMPRAS = {}  # aaaamm -> [(concepto, costo, proveedor, cuenta)]
 
 
 def ncr_papel(aaaamm):
@@ -384,6 +374,187 @@ def boletas_tsh():
                 dest[i] = (dest[i] or 0.0) + imp
                 notas.append(f"{m}: {'PyP' if tipo == 'pub' else 'Marquesina'} {imp:,.2f} ({f})")
     return pub, marq, notas, avisos
+
+
+# ----------------------------------------------------------------------------- papel de liquidaciones (02/12/2026)
+# El Balance NO lee el EERR: ventas, IIBB, IVA prorrateo, Seguridad e Higiene y Publicidad salen del papel de
+# liquidaciones que usa el equipo (AAAA00-liquidaciones-…xlsx, hoja EERR). Si al papel del equipo le falta el mes,
+# del papel AUTOMATICO (celda amarilla); si el mes no está en ningún papel de liquidaciones (p. ej. meses de 2025),
+# del papel de trabajo mensual (celda naranja).
+LIQ_CONC = {"VENTAS EXENTAS": "Ventas exentas y no gravadas", "VENTAS EXENTAS Y NO GRAVADAS": "Ventas exentas y no gravadas",
+            "VENTAS GRAVADAS": "Ventas gravadas", "IIBB": "IIBB", "IVA PRORRATEO": "IVA Prorrateo",
+            "SEGURIDAD E HIGIENE": "Seguridad e Higiene", "PUBLICIDAD": "Publicidad"}
+CERO_ES_FALTA = ("Ventas exentas y no gravadas", "Ventas gravadas", "IIBB")  # en estos, 0 = mes sin cargar
+LIQ_ORIGEN = {}  # concepto -> [12 x (origen, archivo)]: origen "" (papel del equipo) | "AUTOMATICO" | "TRABAJO"
+
+
+def _papeles_liquidaciones():
+    """[(ruta, es_automatico)] de los papeles de liquidaciones de la sociedad (01-Impuestos Mensuales y sus carpetas de año)."""
+    out = []
+    for base in [IMP] + [os.path.join(IMP, d) for d in os.listdir(IMP) if _re.fullmatch(r"20\d\d", d)]:
+        if not os.path.isdir(base):
+            continue
+        for f in os.listdir(base):
+            fl = _sin_tildes(f.lower())
+            if (fl.endswith(".xlsx") and "liquidaciones" in fl and not f.startswith("~$")
+                    and not _re.search(r"no va|no usar", fl)):
+                out.append((os.path.join(base, f), "automatico" in fl))
+    return sorted(out, key=lambda x: (x[1], os.path.basename(x[0])))
+
+
+def _leer_hoja_eerr_liq(path):
+    """{(aaaamm, concepto): valor} de la hoja EERR de un papel de liquidaciones. El mes de cada columna se toma
+    de la hoja a la que apuntan las fórmulas ('MM-AAAA'!), no del encabezado (hay encabezados copiados)."""
+    try:
+        wv = openpyxl.load_workbook(path, data_only=True)
+        wf = openpyxl.load_workbook(path)
+    except Exception:
+        return {}
+    h = next((x for x in wv.sheetnames if x.strip().lower() == "eerr"), None)
+    if not h:
+        return {}
+    ef, ev = wf[h], wv[h]
+    hdr = next((r for r in range(1, 20) if _sin_tildes(str(ef.cell(r, 1).value or "")).strip().upper() == "CONCEPTO"), None)
+    if not hdr:
+        return {}
+    cols = {}
+    for c in range(2, 16):
+        cnt = collections.Counter(f"{x[2]}{x[1]}" for r in range(hdr + 1, min(ef.max_row, hdr + 70) + 1)
+                                  if isinstance(ef.cell(r, c).value, str) for x in _re.finditer(r"'(\d{2})-(\d{4})'!", ef.cell(r, c).value))
+        if cnt:
+            cols[c] = cnt.most_common(1)[0][0]
+        elif hasattr(ef.cell(hdr, c).value, "year"):
+            cols[c] = f"{ef.cell(hdr, c).value.year}{ef.cell(hdr, c).value.month:02d}"
+    out = {}
+    for r in range(hdr + 1, min(ef.max_row, hdr + 70) + 1):
+        lab = LIQ_CONC.get(_sin_tildes(str(ef.cell(r, 1).value or "")).strip().upper())
+        if not lab:
+            continue
+        for c, p in cols.items():
+            v = ev.cell(r, c).value
+            if isinstance(v, (int, float)):
+                out.setdefault((p, lab), round(float(v), 2))
+    return out
+
+
+def _num_tras(row, etiqueta_idx):
+    """Primer número a la derecha de la etiqueta (o a la izquierda si no hay)."""
+    der = [x for x in row[etiqueta_idx + 1:] if isinstance(x, (int, float))]
+    if der:
+        return der[0]
+    izq = [x for x in row[:etiqueta_idx] if isinstance(x, (int, float))]
+    return izq[-1] if izq else None
+
+
+def papel_trabajo_liq(aaaamm):
+    """Ventas, IIBB, IVA prorrateo y Seguridad e Higiene del papel de trabajo MENSUAL (para los meses que no están en
+    ningún papel de liquidaciones). Dos formatos: el de hojas LIQUI / tasas-IIBB y el de etapas 1-2 (Ventas portal iva
+    con cuadro TOTAL VENTAS e imputacion compras). Lo que el papel no trae queda sin dato. -> ({concepto: valor}, archivo)"""
+    ctrl = os.path.join(IMP, "controles", aaaamm)  # copias de la etapa 1 (solo ventas), último recurso
+    extra = sorted(os.path.join(ctrl, f) for f in os.listdir(ctrl) if f.lower().endswith(".xlsx") and "papel" in f.lower()
+                   and not f.startswith("~$")) if os.path.isdir(ctrl) else []
+    for p in _papeles_mes(aaaamm) + extra:
+        try:
+            wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
+        except Exception:
+            continue
+        d = {}
+        for n in wb.sheetnames:
+            rows = list(wb[n].iter_rows(values_only=True))
+            for i, r in enumerate(rows):
+                for j, x in enumerate(r):
+                    if not isinstance(x, str):
+                        continue
+                    t = _sin_tildes(x).strip().upper()
+                    if t == "TOTAL VENTAS" and "Ventas gravadas" not in d:          # cuadro de 'Ventas portal iva'
+                        nums = [y for y in r[j + 1:] if isinstance(y, (int, float))]
+                        if len(nums) >= 2:
+                            d["Ventas gravadas"], d["Ventas exentas y no gravadas"] = nums[0], nums[1]
+                    elif t == "NETO GRAVADO" and j + 1 < len(r) and _sin_tildes(str(r[j + 1] or "")).strip().upper() == "EXENTO" \
+                            and "Ventas gravadas" not in d and i + 1 < len(rows):      # hoja tasas-IIBB
+                        sig = rows[i + 1]
+                        if isinstance(sig[j], (int, float)) and isinstance(sig[j + 1], (int, float)):
+                            d["Ventas gravadas"], d["Ventas exentas y no gravadas"] = sig[j], sig[j + 1]
+                    elif t.startswith("IMP DET IIBB") and "IIBB" not in d:
+                        izq = [y for y in r[:j] if isinstance(y, (int, float))]
+                        if izq:
+                            d["IIBB"] = izq[-1]
+                    elif t.startswith("IVA SERVICIOS NO COMPUTABLE") and "IVA Prorrateo" not in d:
+                        v = _num_tras(r, j)
+                        if v is not None:
+                            d["IVA Prorrateo"] = v
+                    elif (t.startswith("SEH") or t.startswith("SEGURIDAD E HIGIENE")) and "Seguridad e Higiene" not in d and n.lower().startswith("tasas"):
+                        izq = [y for y in r[:j] if isinstance(y, (int, float))]
+                        if izq:
+                            d["Seguridad e Higiene"] = izq[-1] + sum(y for y in r[j + 1:] if isinstance(y, (int, float)))
+        if "Ventas gravadas" not in d:
+            v = _ventas_de_hoja(wb)
+            if v:
+                d.update(v)
+        if d:
+            return {k: round(float(v), 2) for k, v in d.items()}, p
+    return {}, None
+
+
+def _ventas_de_hoja(wb):
+    """Ventas del mes sumando los comprobantes de la hoja 'Ventas portal iva' (cuando los totales del papel son
+    fórmulas sin calcular): gravadas = neto gravado; exentas = no gravado + exento + neto al 0 %."""
+    n = next((x for x in wb.sheetnames if x.strip().lower() == "ventas portal iva"), None)
+    if not n:
+        return None
+    rows = wb[n].iter_rows(values_only=True)
+    h = {str(k).strip().upper(): i for i, k in enumerate(next(rows)) if k}
+    if "IMPORTE TOTAL" not in h:
+        return None
+    g = lambda r, k: _num(r[h[k]]) if k in h and h[k] < len(r) else 0
+    gr = ex = 0.0
+    hay = False
+    for r in rows:
+        if not r or not hasattr(r[0], "year"):
+            continue
+        hay = True
+        neto = g(r, "TOTAL NETO GRAVADO") or sum(g(r, f"NETO GRAVADO IVA {a}") for a in ("2,5%", "5%", "10,5%", "21%", "27%"))
+        gr += neto
+        ex += g(r, "IMPORTE NO GRAVADO") + g(r, "IMPORTE EXENTO") + g(r, "NETO GRAVADO IVA 0%")
+    return {"Ventas gravadas": gr, "Ventas exentas y no gravadas": ex} if hay else None
+
+
+def liquidaciones():
+    """{concepto: [12 valores]} para el Balance: papel del equipo → AUTOMATICO → papel de trabajo mensual.
+    Deja en LIQ_ORIGEN de dónde salió cada celda y devuelve también las notas por archivo."""
+    equipo, auto = {}, {}
+    arch_eq, arch_auto = [], []
+    for p, es_auto in _papeles_liquidaciones():
+        d = _leer_hoja_eerr_liq(p)
+        destino = auto if es_auto else equipo
+        for k, v in d.items():
+            destino.setdefault(k, (v, p))
+        (arch_auto if es_auto else arch_eq).append(p)
+    vals, notas = {}, []
+    LIQ_ORIGEN.clear()
+    trabajo = {}
+    for c in set(LIQ_CONC.values()):
+        vals[c], LIQ_ORIGEN[c] = [None] * 12, [("", None)] * 12
+    for i, m in enumerate(MESES_AAAAMM):
+        for c in vals:
+            def tiene(x):
+                return x is not None and (abs(x[0]) > 0.004 or c not in CERO_ES_FALTA)
+            e, a = equipo.get((m, c)), auto.get((m, c))
+            if tiene(e) and not (abs(e[0]) <= 0.004 and a and abs(a[0]) > 0.004):
+                vals[c][i], LIQ_ORIGEN[c][i] = e[0], ("", e[1])
+            elif a and abs(a[0]) > 0.004:
+                vals[c][i], LIQ_ORIGEN[c][i] = a[0], ("AUTOMATICO", a[1])
+            else:
+                if m not in trabajo:
+                    trabajo[m] = papel_trabajo_liq(m)
+                t, pt = trabajo[m]
+                if c in t:
+                    vals[c][i], LIQ_ORIGEN[c][i] = t[c], ("TRABAJO", pt)
+                elif e is not None and c not in CERO_ES_FALTA:
+                    vals[c][i], LIQ_ORIGEN[c][i] = e[0], ("", e[1])
+    notas = ([f"papel del equipo: {os.path.relpath(p, IMP)}" for p in arch_eq] +
+             [f"AUTOMATICO: {os.path.relpath(p, IMP)}" for p in arch_auto])
+    return vals, notas
 
 
 def matricula_tys():
