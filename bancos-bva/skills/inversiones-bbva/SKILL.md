@@ -33,7 +33,7 @@ Igual, pero el paso 1–3 es `navegador/inversiones-bbva-capturar.js` con `PARAM
 - **Cuentas custodia:** se despliegan de a una (`a.desplegar`); "no tiene movimientos" = sin meses.
 - **EXTRACTO:** se intercepta `window.open` y se guarda la URL de docuprint (no se abren pestañas).
   Fuera del navegador esa URL devuelve HTML: el PDF se baja con `fetch` desde la pestaña de docuprint.
-- **Archivo:** `[Sociedad]/03-Bancos y Conciliaciones/BBVA/Inversiones/[AAAA]/[sociedad]_bbva_inversiones_[cuenta]_[AAAA-MM].pdf`.
+- **Archivo:** `[Sociedad]/03-Bancos y Conciliaciones/FCI/BBVA/[AAAA]/[sociedad]_bbva_inversiones_[cuenta]_[AAAA-MM].pdf`.
   Nunca pisa (mismo contenido = ya estaba; distinto = `_2`); por defecto mueve desde Descargas (`--dejar` para copiar).
 
 ## Límites conocidos

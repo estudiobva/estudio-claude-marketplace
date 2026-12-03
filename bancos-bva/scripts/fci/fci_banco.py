@@ -3,9 +3,9 @@
 
 Fuentes (SOLO los resumenes de inversiones del banco; el extracto de la cuenta corriente NO se usa):
   - Galicia: "Extracto de inversiones" (Cuentas > Resumenes y extractos > Inversiones), bajado con
-    inversiones-galicia a 03-Bancos y Conciliaciones/GALICIA/Inversiones/AAAA: posicion por fondo y movimientos.
+    inversiones-galicia a 03-Bancos y Conciliaciones/FCI/GALICIA/AAAA: posicion por fondo y movimientos.
   - BBVA (Frances): resumen de cuenta custodia (Inversiones > Cuenta custodia > Resumenes), bajado con
-    inversiones-bbva a 03-Bancos y Conciliaciones/BBVA/Inversiones/AAAA: saldos y operaciones realizadas.
+    inversiones-bbva a 03-Bancos y Conciliaciones/FCI/BBVA/AAAA: saldos y operaciones realizadas.
   - Si falta el resumen de inversiones/custodia, ese banco queda SIN DATOS y se avisa en Notas.
   - VCP de CAFCI (api.argentinadatos.com) solo para valuar un mes sin cotizacion en el resumen (queda indicado).
   - DRIVE - FCI (informacion que brinda SOY) se usa solo como CONTROL, nunca como fuente.
@@ -398,7 +398,7 @@ def cuotas_bbva(ops, tenencias, notas, nombre):
 
 
 # ----------------------------------------------------------------------------------------------- Galicia: extracto de inversiones
-# PDF que baja ~/bva-bancos/scripts/inversiones-galicia.js en 03-Bancos y Conciliaciones/GALICIA/Inversiones/AAAA/.
+# PDF que baja ~/bva-bancos/scripts/inversiones-galicia.js en 03-Bancos y Conciliaciones/FCI/GALICIA/AAAA/.
 # Trae, por cuenta comitente, la "Posicion al dd/mm/aaaa" de cada fondo (cuotas, valor cuota, saldo) y los
 # "Movimientos / Operaciones" del mes (fecha, SUSCRIPCION/RESCATE, cuotas, valor, monto neto).
 RE_INV_POS = re.compile(r"^(FIMA .+?CLASE [A-Z0-9]+) (\d[\d .,]*?) \$ ([\d.]+,\d+) \$ ([\d.]+,\d+)$")
@@ -408,10 +408,8 @@ RE_INV_MOV = re.compile(r"^(\d\d/\d\d/\d{4}) (SUSCRIPCION|RESCATE) ([\d.]+,\d+) 
 def inversiones_galicia(base):
     """{fondo: {aaaamm: dict(cuotas, vcp, saldo, fecha, fuente)}}, movimientos, años con archivo."""
     pos, por_archivo, anios = collections.defaultdict(dict), [], set()
-    for carpeta in glob.glob(os.path.join(base, "*")):
-        if "GALICIA" not in os.path.basename(carpeta).upper() or not os.path.isdir(carpeta):
-            continue
-        for f in sorted(glob.glob(os.path.join(carpeta, "Inversiones", "**", "*.pdf"), recursive=True)):
+    for carpeta in [os.path.join(base, "FCI", "GALICIA")]:
+        for f in sorted(glob.glob(os.path.join(carpeta, "**", "*.pdf"), recursive=True)):
             txt = _texto_pdf(f)
             # sin tenencia al cierre el extracto no trae "Posicion al": el mes sale de "Operaciones del ... al dd/mm/aaaa"
             mp = (re.search(r"Posicion al (\d\d)/(\d\d)/(\d{4})", txt)
@@ -507,7 +505,7 @@ def tabla_inversiones_galicia(fondo, pos_f, movs, meses, anios, vcp, notas, cont
 
 # ----------------------------------------------------------------------------------------------- BBVA: resumen de cuenta custodia
 # PDF que baja navegador/inversiones-bbva-*.js y archiva scripts/archivar-inversiones-bbva.js en
-# 03-Bancos y Conciliaciones/BBVA/Inversiones/AAAA/. Mes calendario completo: "PERIODO dd/mm/aaaa AL dd/mm/aaaa",
+# 03-Bancos y Conciliaciones/FCI/BBVA/AAAA/. Mes calendario completo: "PERIODO dd/mm/aaaa AL dd/mm/aaaa",
 # SALDOS DISPONIBLES (fondo, saldo anterior, movimientos, saldo actual, cotizacion, importe) y OPERACIONES REALIZADAS.
 RE_CUS_TEN = re.compile(r"^(FBA \S+) (-?[\d.]+,\d+) (-?[\d.]+,\d+) (-?[\d.]+,\d+) ([\d.]+,\d+) ([\d.]+,\d+)$")
 RE_CUS_OP = re.compile(r"^(\d\d/\d\d) (\d\d/\d\d) (COMPRA|VENTA) (?:CR|DB) (FBA \S+) ([\d.]+,\d+) ([\d.]+,\d+) [\d.]+,\d+ ([\d.]+,\d+)$")
@@ -516,11 +514,8 @@ RE_CUS_OP = re.compile(r"^(\d\d/\d\d) (\d\d/\d\d) (COMPRA|VENTA) (?:CR|DB) (FBA 
 def custodia_bbva(base):
     """Igual que inversiones_galicia: ({fondo: {aaaamm: posicion}}, movimientos, años con archivo)."""
     pos, movs, anios = collections.defaultdict(dict), [], set()
-    for carpeta in glob.glob(os.path.join(base, "*")):
-        nom = os.path.basename(carpeta).upper()
-        if not os.path.isdir(carpeta) or not ("BBVA" in nom or "FRANCES" in nom):
-            continue
-        for f in sorted(glob.glob(os.path.join(carpeta, "Inversiones", "**", "*.pdf"), recursive=True)):
+    for carpeta in [os.path.join(base, "FCI", "BBVA")]:
+        for f in sorted(glob.glob(os.path.join(carpeta, "**", "*.pdf"), recursive=True)):
             txt = _texto_pdf(f)
             mp = re.search(r"PERIODO (\d\d)/(\d\d)/(\d{4}) AL (\d\d)/(\d\d)/(\d{4})", txt)
             if not mp:
@@ -630,7 +625,7 @@ def armar(cuit, desde, hasta):
         vistos = sorted({o["fondo_txt"] for o in ops_galicia(base)[0]})
         if vistos:
             notas.append(f"Galicia: la cuenta corriente tiene operaciones de FCI ({', '.join(vistos)}) pero no hay extractos de "
-                         f"inversiones en GALICIA/Inversiones; Galicia queda SIN DATOS. Bajarlos con inversiones-galicia.")
+                         f"inversiones en FCI/GALICIA; Galicia queda SIN DATOS. Bajarlos con inversiones-galicia.")
     for fondo in sorted(set(pos_inv) | {o["fondo"] for o in movs_inv}):
         if not any(m // 100 in anios_inv for m in meses):
             continue
@@ -698,7 +693,7 @@ def armar(cuit, desde, hasta):
         vistos = sorted({x["fondo_txt"] for x in o_cc} | {x["fondo_txt"] for x in t_cc})
         if vistos:
             notas.append(f"BBVA: los resúmenes de cuenta corriente muestran FCI ({', '.join(vistos)}) pero no hay resúmenes de cuenta "
-                         f"custodia en BBVA/Inversiones; BBVA queda SIN DATOS. Bajarlos con inversiones-bbva.")
+                         f"custodia en FCI/BBVA; BBVA queda SIN DATOS. Bajarlos con inversiones-bbva.")
     grupos = sorted({(o["fondo_txt"], o["cuenta"]) for o in ob} | {(t["fondo_txt"], t["cuenta"]) for t in ten}, key=str)
     cuentas = {c for _, c in grupos if c}
     if len(cuentas) == 1:                                  # resumenes sin numero de cuenta legible: a la unica cuenta

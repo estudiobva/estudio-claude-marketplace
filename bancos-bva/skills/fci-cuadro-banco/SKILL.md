@@ -10,7 +10,7 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && python3 scripts/fci/fci_banco.py --cuit <CUIT> 
 ```
 
 Por defecto guarda en `[Sociedad]/03-Bancos y Conciliaciones/FCI/AAAAMM-AAAAMM - Cuadro FCI banco - [SOCIEDAD].xlsx`
-(hojas Cuadro FCI, Operaciones, Controles y VCP). Requiere `python3` con `openpyxl` y `pdfplumber`
+(hojas Cuadro FCI, Operaciones, Controles y VCP), en la misma carpeta FCI donde están los resúmenes. Requiere `python3` con `openpyxl` y `pdfplumber`
 (`pip install openpyxl pdfplumber`) y `curl`.
 
 ## Fuente (regla del estudio, 03/12/2026)
@@ -19,8 +19,8 @@ El FCI sale **solo** del resumen de inversiones del banco, **nunca** del extract
 
 | Banco | Documento | Dónde lo busca | Cómo se baja |
 |---|---|---|---|
-| Galicia | Extracto de inversiones (Cuentas → Resúmenes y extractos → Inversiones) | `03-Bancos y Conciliaciones/GALICIA/Inversiones/AAAA/*.pdf` | skill `inversiones-galicia` |
-| BBVA | Resumen de cuenta custodia (Inversiones → Cuenta custodia → Resúmenes) | `03-Bancos y Conciliaciones/BBVA` o `FRANCES/Inversiones/AAAA/*.pdf` | skill `inversiones-bbva` |
+| Galicia | Extracto de inversiones (Cuentas → Resúmenes y extractos → Inversiones) | `03-Bancos y Conciliaciones/FCI/GALICIA/AAAA/*.pdf` | skill `inversiones-galicia` |
+| BBVA | Resumen de cuenta custodia (Inversiones → Cuenta custodia → Resúmenes) | `03-Bancos y Conciliaciones/FCI/BBVA/AAAA/*.pdf` | skill `inversiones-bbva` |
 
 - Si falta el resumen de inversiones de un banco, ese banco queda **SIN DATOS** y la hoja de notas avisa
   (si la cuenta corriente muestra operaciones de FCI, lo dice para que se baje el resumen).

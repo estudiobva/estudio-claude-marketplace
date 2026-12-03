@@ -13,7 +13,7 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && node scripts/inversiones-galicia.js --cuit=<CUI
 |---|---|
 | `--cuit` / `--nombre` | Una o varias sociedades (CUIT separados por coma). |
 | `--desde` / `--hasta` | Período (AAAAMM o MM/AAAA), hasta 24 meses. Conviene incluir el mes anterior al ejercicio: su posición es el saldo inicial. |
-| `--unidad` | Archiva en `[Sociedad]/03-Bancos y Conciliaciones/GALICIA/Inversiones/[AAAA]/`. Sin esto: `~/Documents/BVA-salidas/extractos/...`. |
+| `--unidad` | Archiva en `[Sociedad]/03-Bancos y Conciliaciones/FCI/GALICIA/[AAAA]/`. Sin esto: `~/Documents/BVA-salidas/extractos/...`. |
 | `--entrar-con` | Fila del bloque Galicia de Claves_Bancos.xlsx cuyo usuario (multiempresa y vigente) se usa para TODAS; cambia de empresa sin volver a loguear. Sin esto, cada sociedad entra con su fila. |
 | `--reemplazar` | Vuelve a bajar los meses que ya tienen archivo (por defecto se saltean). |
 | `--ver` | Navegador visible. **Solo si el usuario lo pide.** |
