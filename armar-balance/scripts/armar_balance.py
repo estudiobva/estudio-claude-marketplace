@@ -150,6 +150,7 @@ def pintar_nivel(fila_rr, i, nivel):
 COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto()
 MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
+MUNIM, MUNI_NOTAS = fuentes.municipal_mes()
 # Rendimiento FCI (03/12/2026): sale SOLO del Cuadro FCI banco (resumenes de inversiones de Galicia y custodia de BBVA).
 FCIB_REND, FCIB_ARCH, FCIB_VINC, FCIB_SALDOS = fuentes.fci_banco()
 SIND = fuentes.sindicatos_tys()
@@ -194,6 +195,7 @@ LINEAS = [
     ("Seguridad e Higiene", "Seguridad e Higiene", PAPEL, 1, "", "gasto"),
     ("Publicidad", "Publicidad y Propaganda (tasa)", "Boletas de Publicidad y Propaganda (01-Impuestos Mensuales/AAAAMM/TSH), acuerdo 01/12; meses sin boleta: papel de liquidaciones (PyP)", 1, "", "boleta"),
     ("Marquesinas", "Marquesinas (tasa)", "Boletas de Marquesinas (01-Impuestos Mensuales/AAAAMM/TSH), acuerdo 01/12", 1, "", "boleta"),
+    ("MUNICIPAL", "Municipalidad (ABL y servicios generales)", TYS.replace("concepto COLEGIO", "conceptos MUNICIPAL ..., IMPUESTO MUNICIPAL, ABL y AGIP INMOBILIARIO Y ABL"), 1, "Línea aparte de S&H, PyP y Marquesinas: tasa por servicios generales / ABL pagada por la farmacia, mes de pago (pedido 03/12). En CABA la boleta de AGIP incluye el inmobiliario", "muni"),
     ("Metrogas", "Metrogas", COMPRAS, 1, "", "gc"),
     ("Agua", "Agua", COMPRAS, 1, "", "gc"),
     ("Edesur", "Luz (Edesur)", COMPRAS, 1, "", "gc"),
@@ -382,6 +384,8 @@ for e, n, f, fa, o, t in LINEAS:
         falta = fuentes.sind_faltantes([k for k in fuentes.SIND_CLAVES if any(SIND_POR[k][:HASTA])])
         o2 = o + (". Sin pagos en T&S en el ejercicio: " + ", ".join(falta) if falta else "")
         rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(SINDM)], f, fa, o2)
+    elif t == "muni":
+        rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(MUNIM)], f, fa, o)
     elif t == "amort":
         rr_linea(n, None, f, fa, o, formula_total=None)  # total se completa abajo (Anexo 1)
         AMORT_ROW = fila - 1
@@ -450,6 +454,8 @@ for e, n, f, fa, o, t in LINEAS:
             v = fuentes.VINCULO.get(("MATR", i))
         elif t == "sind":
             v = fuentes.VINCULO.get(("SIND", i))
+        elif t == "muni":
+            v = fuentes.VINCULO.get(("MUNI", i))
         else:
             v = fuentes.VINCULO.get((e, i))
         if v and v[0] and os.path.exists(v[0]):
@@ -752,6 +758,7 @@ MAPA = {
     "Seguridad e Higiene": "Impuestos, tasas y contribuciones",
     "Publicidad y Propaganda (tasa)": "Impuestos, tasas y contribuciones",
     "Marquesinas (tasa)": "Impuestos, tasas y contribuciones",
+    "Municipalidad (ABL y servicios generales)": "Impuestos, tasas y contribuciones",
     "Publicidad comprada (cartelería, folletos)": "Servicios varios",
     "Metrogas": "Servicios de luz, gas, teléfono, internet",
     "Agua": "Servicios de luz, gas, teléfono, internet",
@@ -795,7 +802,7 @@ encabezado(cl, 5, ["Línea del Resumen de Resultados", "Cuenta del Anexo 2", "To
                    "Cuenta del Anexo 2", f"Adm. {A_ANT}", f"Comerc. {A_ANT}", f"Financ. {A_ANT}", f"Total {A_ANT}", "% Adm.", "% Com.", "% Fin."])
 r = 6
 for e, n, f, fa, o, t in LINEAS:
-    if t not in ("gasto", "gc", "matr", "sind", "planes", "amort", "boleta"):
+    if t not in ("gasto", "gc", "matr", "sind", "muni", "planes", "amort", "boleta"):
         continue
     m = MAPA.get(n, "")
     obs = ""
@@ -1276,6 +1283,8 @@ if BOL_AVISOS:
     og.cell(r, 1, "Boletas que no se pudieron leer (cargar el importe a mano o volver a bajarlas con recibo-pyp-quilmes): " + "; ".join(BOL_AVISOS))
     r += 1
 og.cell(r, 1, "Sindicatos y obras sociales (T&S): " + ("; ".join(SIND_NOTAS) or "sin pagos de FATFA, OSPF ni ADEF"))
+r += 1
+og.cell(r, 1, "Municipalidad (ABL y servicios generales, T&S): " + ("; ".join(MUNI_NOTAS) or "sin pagos de tasas municipales ni ABL"))
 r += 1
 og.cell(r, 1, "FCI (rendimiento y saldos): " + (os.path.basename(FCIB_ARCH) if FCIB_ARCH else "sin Cuadro FCI banco"))
 r += 1
