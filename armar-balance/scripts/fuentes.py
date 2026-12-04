@@ -707,6 +707,78 @@ def municipal_mes():
     return tot, notas
 
 
+# Gastos bancarios (pedido 03/12/2026): ÚNICA fuente = los extractos del banco pasados por extractico-bva
+# (extractos_<banco>_<soc>_<AAAAMM>[_a_<AAAAMM>][_cta...]-depurados.xlsx, hoja Extractos, columna imputacion).
+# Se suma lo imputado "Comisiones y gastos" (débito = gasto, crédito = reintegro). El mes es el período descargado
+# (el del nombre del archivo, criterio de extractico); en los archivos de varios meses (--unico), el de cada movimiento.
+_DEP_RE = _re.compile(r"^extractos_(.+?)_(20\d{4})(?:_a_(20\d{4}))?(?:_cta[^-]*)?-depurados\.xlsx$", _re.I)
+GB_IMPUTACIONES = ("comisiones y gastos",)
+
+
+def _carpetas_bancos():
+    """Carpetas de banco de la sociedad (03-Bancos y Conciliaciones, o 05- Bancos en las que tienen esa)."""
+    out = []
+    for x in sorted(os.listdir(SOC_DIR)):
+        b = os.path.join(SOC_DIR, x)
+        if "banco" in x.lower() and os.path.isdir(b):
+            out += [os.path.join(b, y) for y in sorted(os.listdir(b))
+                    if os.path.isdir(os.path.join(b, y)) and y.upper() != "FCI" and not y.startswith(("_", "."))]
+    return out
+
+
+def gastos_bancarios():
+    """Comisiones y gastos por mes desde los extractos depurados con extractico.
+    Devuelve (total por mes [12], {banco: set(meses con extracto)}, {banco: [12] gasto}, notas)."""
+    n = len(MESES_AAAAMM)
+    tot, cubre, por = [None] * n, {}, {}
+    for bp in _carpetas_bancos():
+        banco = os.path.basename(bp).upper()
+        for root, dirs, files in os.walk(bp):
+            dirs[:] = [d for d in dirs if d not in ("_anteriores", "Inversiones", "FCI") and not d.startswith((".", "_"))]
+            for f in sorted(files):
+                m = _DEP_RE.match(f)
+                if not m or f.startswith("~$"):
+                    continue
+                a, z = m.group(2), m.group(3)
+                ruta = os.path.join(root, f)
+                try:
+                    ws = openpyxl.load_workbook(ruta, read_only=True, data_only=True)["Extractos"]
+                except Exception:
+                    continue
+                filas = ws.iter_rows(values_only=True)
+                hdr = [str(h or "").strip().lower() for h in next(filas, [])]
+                if not {"importe", "imputacion", "fecha"} <= set(hdr):
+                    continue
+                ci, cm, cf = hdr.index("importe"), hdr.index("imputacion"), hdr.index("fecha")
+                rango = [x for x in MESES_AAAAMM if a <= x <= (z or a)]
+                for x in rango:
+                    cubre.setdefault(banco, set()).add(x)
+                por.setdefault(banco, [None] * n)
+                for x in rango:
+                    i = MESES_AAAAMM.index(x)
+                    tot[i] = tot[i] or 0.0
+                    por[banco][i] = por[banco][i] or 0.0
+                    VINCULO.setdefault(("BANCO", i), (ruta, "'Extractos'!A1"))
+                for r in filas:
+                    if not r or len(r) <= max(ci, cm, cf):
+                        continue
+                    if str(r[cm] or "").strip().lower() not in GB_IMPUTACIONES or not isinstance(r[ci], (int, float)):
+                        continue
+                    if z:  # archivo de varios meses: el mes del movimiento (dd/mm/aa)
+                        fm = _re.match(r"(\d\d)/(\d\d)/(\d\d)", str(r[cf] or ""))
+                        x = f"20{fm.group(3)}{fm.group(2)}" if fm else None
+                    else:
+                        x = a
+                    if x not in MESES_AAAAMM:
+                        continue
+                    i = MESES_AAAAMM.index(x)
+                    tot[i] = (tot[i] or 0.0) - r[ci]
+                    por[banco][i] = (por[banco][i] or 0.0) - r[ci]
+    notas = [f"{b}: " + ", ".join(f"{MESES_AAAAMM[i][4:]}/{MESES_AAAAMM[i][2:4]} {v:,.2f}" for i, v in enumerate(vs) if v)
+             for b, vs in sorted(por.items())]
+    return tot, cubre, por, notas
+
+
 FCI_ALIAS = []  # nombres de la sociedad en los reportes de FCI (armar_balance lo completa con el nombre del config)
 
 
