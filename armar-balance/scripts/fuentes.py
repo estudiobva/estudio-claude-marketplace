@@ -680,6 +680,33 @@ def sindicatos_tys():
     return (tot or None), (min(meses) if meses else None), det
 
 
+# Tasa municipal por servicios generales / ABL (pedido 03/12/2026): línea aparte de S&H, PyP y Marquesinas.
+# Conceptos de T&S: MUNICIPAL QUILMES / AVELLANEDA / FCIO VARELA, MUNICIPALIDAD ..., IMPUESTO MUNICIPAL, ABL y
+# AGIP INMOBILIARIO Y ABL (CABA: AGIP cobra inmobiliario y ABL en la misma boleta).
+_MUNI_RE = _re.compile(r"^MUNICIPAL|IMPUESTO MUNICIPAL|\bABL\b", _re.I)
+
+
+def municipal_mes():
+    """Municipalidad (ABL y servicios generales) pagada por mes (Gastos Varios de Zetti, hoja Resumen).
+    Devuelve (total por mes [12], notas)."""
+    tot, notas = [None] * len(MESES_AAAAMM), []
+    for i, m in enumerate(MESES_AAAAMM):
+        base = _mes_dir(m)
+        f = os.path.join(base, f"{m} - ZETTI - GASTOS VARIOS.xlsx") if base else ""
+        if not f or not os.path.exists(f):
+            continue
+        wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
+        t = 0.0
+        for k_, r in enumerate(wb["Resumen"].iter_rows(values_only=True), 1):
+            if (r and isinstance(r[0], str) and len(r) > 3 and isinstance(r[3], (int, float))
+                    and (_MUNI_RE.search(r[0].strip()) or str(r[1] or "").startswith("Municipalidad"))):
+                VINCULO.setdefault(("MUNI", i), (f, f"'Resumen'!D{k_}"))
+                t += r[3]
+                notas.append(f"{m}: {r[0].strip()} {r[3]:,.2f}")
+        tot[i] = t
+    return tot, notas
+
+
 FCI_ALIAS = []  # nombres de la sociedad en los reportes de FCI (armar_balance lo completa con el nombre del config)
 
 
