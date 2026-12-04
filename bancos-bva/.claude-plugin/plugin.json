@@ -2,7 +2,7 @@
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "bancos-bva",
   "description": "Descarga extractos bancarios y el cuadro de marcha de los prestamos vigentes del home banking de empresas (Galicia, Comafi, Santander, Hipotecario, Macro, Nacion, BBVA, Patagonia, Provincia) con Playwright, los extractos de inversiones (FCI) de Galicia y los resúmenes de cuenta custodia (FCI) de BBVA, los archiva en la unidad compartida del Estudio BVA, y arma el cuadro mensual de FCI desde esos resúmenes.",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "author": {
     "name": "Estudio BVA",
     "email": "joaquin@estudiobva.com"
