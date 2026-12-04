@@ -893,6 +893,11 @@ def escribir(cuit, desde, hasta, salida=None, con_soy=True):
         ws.column_dimensions[col].width = w
     ws.freeze_panes = "B5"
 
+    # hoja Cuotapartes (pedido de la reunion del 03/12/2026): la misma informacion del Cuadro FCI en cantidades,
+    # y la composicion de las cuotapartes al cierre con su valor de compra (PEPS), para el ajuste por inflacion
+    # impositivo. Es solo informativa: el Balance no la lee.
+    escribir_cuotapartes(wb, secciones, operaciones, refs, desde, hasta, nombre)
+
     # hoja Operaciones
     wo = wb.create_sheet("Operaciones")
     cab_o = ["Banco", "Fondo", "Fecha", "Tipo", "Importe $", "VCP", "Origen VCP", "Cuotapartes", "Saldo cuotapartes",
@@ -942,6 +947,143 @@ def escribir(cuit, desde, hasta, salida=None, con_soy=True):
     os.makedirs(os.path.dirname(salida), exist_ok=True)
     wb.save(salida)
     return salida, secciones, controles, notas
+
+
+def lotes_peps(ops, tabla):
+    """Composicion de las cuotapartes al cierre del ultimo mes con dato, por PEPS (primero entrado, primero salido).
+    Cada suscripcion abre un lote con su VCP de compra; cada rescate consume los lotes mas viejos. Al cierre de cada
+    mes el total se ajusta a la tenencia que informa el banco (diferencias de redondeo o meses sin resumen)."""
+    con_dato = [(m, d) for m, d in tabla if d]
+    if not con_dato:
+        return [], None
+    m0, d0 = con_dato[0]
+    lotes = []                                    # [fecha, cuotas, vcp, origen]
+    if d0["cu_ini"] > 0.0001:
+        lotes.append([fin_de_mes(m0 - 1 if m0 % 100 > 1 else (m0 // 100 - 1) * 100 + 12), d0["cu_ini"], d0["v_ini"],
+                      "tenencia al inicio del período (costo anterior no informado: VCP de ese día)"])
+    ops = sorted(ops, key=lambda o: o["fecha"])
+    k = 0
+
+    def consumir(c):
+        while c > 0.00001 and lotes:
+            if lotes[0][1] <= c + 0.00001:
+                c -= lotes[0][1]
+                lotes.pop(0)
+            else:
+                lotes[0][1] -= c
+                c = 0
+    for m, d in con_dato:
+        fin = fin_de_mes(m)
+        while k < len(ops) and ops[k]["fecha"] <= fin:
+            o = ops[k]
+            k += 1
+            if o["fecha"] <= fin_de_mes(m0 - 1 if m0 % 100 > 1 else (m0 // 100 - 1) * 100 + 12):
+                continue                          # ya incluida en la tenencia inicial
+            if o["cuotas"] > 0:
+                lotes.append([o["fecha"], o["cuotas"], o["vcp"], "suscripción"])
+            else:
+                consumir(-o["cuotas"])
+        tot = sum(l[1] for l in lotes)
+        dif = d["cu_fin"] - tot
+        if dif < -0.005:
+            consumir(-dif)
+        elif dif > 0.005:
+            lotes.append([fin, dif, d["v_fin"], "ajuste a la tenencia del banco (VCP del cierre del mes)"])
+        if d["cu_fin"] < 0.005:
+            lotes = []
+    return [l for l in lotes if l[1] > 0.00005], con_dato[-1]
+
+
+def escribir_cuotapartes(wb, secciones, operaciones, refs, desde, hasta, nombre):
+    wq = wb.create_sheet("Cuotapartes", 1)
+    neg = Font(bold=True)
+    wq["A1"] = f"{nombre.upper()} - Cuotapartes de FCI - {etiqueta(desde)} a {etiqueta(hasta)}"
+    wq["A1"].font = neg
+    wq["A2"] = ("Misma información del Cuadro FCI en cantidad de cuotapartes, y la composición de las cuotapartes al cierre "
+                "valuadas a su valor de compra (PEPS) para el ajuste por inflación impositivo. Informativo: no va al Balance.")
+    fila = 4
+    CQ = "#,##0.0000"
+    for banco, fondo, filas in secciones:
+        ops = [o for o in operaciones if o["banco"] == banco and fondo.startswith(o["fondo"])]
+        rc = refs.get((banco, fondo), {})
+        wq.cell(fila, 1, f"{BANCO_NOM[banco]} - {fondo}: movimiento de cuotapartes").font = neg
+        fila += 1
+        cabecera(wq, fila, ["Mes", "Cuotapartes al inicio", "Cuotapartes suscriptas", "Cuotapartes rescatadas",
+                            "Ajuste a la tenencia del banco", "Cuotapartes al cierre", "Control vs Cuadro FCI"])
+        fila += 1
+        r0, previa = fila, False
+        for m, d in filas:
+            wq.cell(fila, 1, etiqueta(m))
+            if d is None:
+                wq.cell(fila, 2, "sin datos del banco")
+                previa = False
+                fila += 1
+                continue
+            ini_m = fin_de_mes(m - 1 if m % 100 > 1 else (m // 100 - 1) * 100 + 12)
+            del_mes = [o for o in ops if ini_m < o["fecha"] <= fin_de_mes(m)]
+            susc = sum(o["cuotas"] for o in del_mes if o["cuotas"] > 0)
+            resc = -sum(o["cuotas"] for o in del_mes if o["cuotas"] < 0)
+            wq.cell(fila, 2, f"=F{fila-1}" if previa else round(d["cu_ini"], 4))
+            wq.cell(fila, 3, round(susc, 4))
+            wq.cell(fila, 4, round(resc, 4))
+            aj = round(d["cu_fin"] - d["cu_ini"] - susc + resc, 4)
+            wq.cell(fila, 5, aj if abs(aj) >= 0.0001 else 0)
+            if abs(aj) >= 0.01:
+                wq.cell(fila, 5).fill = PatternFill("solid", fgColor="FFF2CC")
+            wq.cell(fila, 6, f"=B{fila}+C{fila}-D{fila}+E{fila}")
+            if m in rc:
+                wq.cell(fila, 7, f"=ROUND(F{fila}-'Cuadro FCI'!H{rc[m]},4)")
+            for j in range(2, 8):
+                wq.cell(fila, j).number_format = CQ
+            previa = True
+            fila += 1
+        wq.cell(fila, 1, "TOTAL").font = neg
+        for j, col in ((3, "C"), (4, "D"), (5, "E")):
+            wq.cell(fila, j, f"=SUM({col}{r0}:{col}{fila-1})").number_format = CQ
+            wq.cell(fila, j).font = neg
+        fila += 2
+
+        lotes, ult = lotes_peps(ops, filas)
+        if not ult:
+            continue
+        m, d = ult
+        wq.cell(fila, 1, f"{BANCO_NOM[banco]} - {fondo}: composición de las cuotapartes al {d['f_fin']:%d/%m/%Y} (PEPS)").font = neg
+        fila += 1
+        if not lotes:
+            wq.cell(fila, 1, "Sin cuotapartes al cierre.")
+            fila += 2
+            continue
+        cabecera(wq, fila, ["Fecha de compra", "Cuotapartes", "VCP de compra", "Costo de origen ($)", "VCP al cierre",
+                            "Valor al cierre ($)", "Diferencia ($)", "Origen"])
+        fila += 1
+        l0 = fila
+        for f_, cu, v, origen in lotes:
+            wq.cell(fila, 1, f_).number_format = "dd/mm/yyyy"
+            wq.cell(fila, 2, round(cu, 4)).number_format = CQ
+            wq.cell(fila, 3, round(v, 6)).number_format = "0.000000"
+            wq.cell(fila, 4, f"=ROUND(B{fila}*C{fila},2)").number_format = NUM
+            wq.cell(fila, 5, round(d["v_fin"], 6)).number_format = "0.000000"
+            wq.cell(fila, 6, f"=ROUND(B{fila}*E{fila},2)").number_format = NUM
+            wq.cell(fila, 7, f"=F{fila}-D{fila}").number_format = NUM
+            wq.cell(fila, 8, origen)
+            fila += 1
+        wq.cell(fila, 1, "TOTAL").font = neg
+        for j, col, fmt in ((2, "B", CQ), (4, "D", NUM), (6, "F", NUM), (7, "G", NUM)):
+            c = wq.cell(fila, j, f"=SUM({col}{l0}:{col}{fila-1})")
+            c.number_format, c.font = fmt, neg
+        if m in rc:
+            wq.cell(fila + 1, 1, "Control: cuotapartes y valor al cierre vs Cuadro FCI")
+            wq.cell(fila + 1, 2, f"=ROUND(B{fila}-'Cuadro FCI'!H{rc[m]},4)").number_format = CQ
+            wq.cell(fila + 1, 6, f"=ROUND(F{fila}-'Cuadro FCI'!F{rc[m]},2)").number_format = NUM
+        fila += 3
+    wq.cell(fila, 1, "PEPS: cada rescate consume las cuotapartes compradas primero; las que quedan al cierre son las de las "
+                     "últimas suscripciones, cada una con el VCP del día en que se compró.")
+    wq.cell(fila + 1, 1, "Ajuste a la tenencia del banco (amarillo): diferencia entre los movimientos y la tenencia que informa el "
+                         "resumen (redondeos o meses sin resumen).")
+    wq.column_dimensions["A"].width = 16
+    for col, w in zip("BCDEFGH", (18, 16, 18, 18, 18, 16, 60)):
+        wq.column_dimensions[col].width = w
+    wq.freeze_panes = "A4"
 
 
 def main():
