@@ -151,6 +151,7 @@ COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto()
 MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 MUNIM, MUNI_NOTAS = fuentes.municipal_mes()
+GBM, GB_CUBRE, GB_POR, GB_NOTAS = fuentes.gastos_bancarios()
 # Rendimiento FCI (03/12/2026): sale SOLO del Cuadro FCI banco (resumenes de inversiones de Galicia y custodia de BBVA).
 FCIB_REND, FCIB_ARCH, FCIB_VINC, FCIB_SALDOS = fuentes.fci_banco()
 SIND = fuentes.sindicatos_tys()
@@ -199,7 +200,7 @@ LINEAS = [
     ("Metrogas", "Metrogas", COMPRAS, 1, "", "gc"),
     ("Agua", "Agua", COMPRAS, 1, "", "gc"),
     ("Edesur", "Luz (Edesur)", COMPRAS, 1, "", "gc"),
-    ("Gastos Bancarios", "Gastos Bancarios", "Extractos bancarios, conciliados con las facturas del banco (acuerdo 12/11)", 2, "PROVISORIO: facturas del banco en el libro de compras; antes de 07/2026 no hay facturas", "gc"),
+    ("Gastos Bancarios", "Gastos Bancarios", "Extractos del banco pasados por extractico (03-Bancos y Conciliaciones/[BANCO]/extractos_…-depurados.xlsx, imputación 'Comisiones y gastos'): única fuente (03/12)", 1, "Las facturas del banco del libro de compras NO se usan (quedan excluidas en el control 2b)", "banco"),
     ("Intereses de Prestamos", "Intereses de Prestamos", "Cuadro de marcha de préstamos: solo intereses pagados, no la cuota (acuerdo 12/11)", 2, "PROVISORIO: facturas de intereses del libro de compras (Galicia)", "gc"),
     ("Comisiones de tarjetas", "Comisiones de tarjetas", "Reportes de comisiones de tarjetas (skill a desarrollar)", 2, "Pendiente: faltan las claves de las tarjetas (consulta al cliente). En T&S hay un concepto COMIS (09/2026: $5,6 M) a revisar", "gasto"),
     ("Gastos IVA Compras", "Gastos IVA Compras", COMPRAS, 1, "", "gc"),
@@ -386,6 +387,16 @@ for e, n, f, fa, o, t in LINEAS:
         rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(SINDM)], f, fa, o2)
     elif t == "muni":
         rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(MUNIM)], f, fa, o)
+    elif t == "banco":
+        # rojo = mes liquidado al que le falta el extracto depurado de algún banco de la sociedad
+        falta_b = {i: [b for b, ms in sorted(GB_CUBRE.items()) if fuentes.MESES_AAAAMM[i] not in ms] for i in range(HASTA)}
+        txt = "; ".join(f"{MESES[i]}: {', '.join(bs)}" for i, bs in falta_b.items() if bs and _mes_con_ventas(i))
+        o2 = o + (". Sin extracto depurado (pasar por extractico-bva o bajar el resumen): " + txt if txt else "") + \
+             ("" if GB_CUBRE else ". No hay ningún extracto depurado en la carpeta de bancos")
+        rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(GBM)], f, fa, o2)
+        for i, bs in falta_b.items():
+            if (bs or not GB_CUBRE) and _mes_con_ventas(i):
+                pintar_nivel(fila - 1, i, 0)
     elif t == "amort":
         rr_linea(n, None, f, fa, o, formula_total=None)  # total se completa abajo (Anexo 1)
         AMORT_ROW = fila - 1
@@ -456,6 +467,8 @@ for e, n, f, fa, o, t in LINEAS:
             v = fuentes.VINCULO.get(("SIND", i))
         elif t == "muni":
             v = fuentes.VINCULO.get(("MUNI", i))
+        elif t == "banco":
+            v = fuentes.VINCULO.get(("BANCO", i))
         else:
             v = fuentes.VINCULO.get((e, i))
         if v and v[0] and os.path.exists(v[0]):
@@ -802,7 +815,7 @@ encabezado(cl, 5, ["Línea del Resumen de Resultados", "Cuenta del Anexo 2", "To
                    "Cuenta del Anexo 2", f"Adm. {A_ANT}", f"Comerc. {A_ANT}", f"Financ. {A_ANT}", f"Total {A_ANT}", "% Adm.", "% Com.", "% Fin."])
 r = 6
 for e, n, f, fa, o, t in LINEAS:
-    if t not in ("gasto", "gc", "matr", "sind", "muni", "planes", "amort", "boleta"):
+    if t not in ("gasto", "gc", "matr", "sind", "muni", "banco", "planes", "amort", "boleta"):
         continue
     m = MAPA.get(n, "")
     obs = ""
@@ -1214,7 +1227,7 @@ r += 2
 og.cell(r, 1, "2b. Control de integridad: hoja 'Compras portal iva' = CMV + gastos de compras del Balance").font = B
 r += 1
 encabezado(og, r, ["Mes", "Archivo", "", "Total hoja (no grav. + exento + neto)", "CMV + gastos de compras en el Balance",
-                   "Excluidos (bienes de uso / bloqueados)", "Diferencia → Resultado"])
+                   "Excluidos (bienes de uso / bloqueados / facturas del banco)", "Diferencia → Resultado"])
 r += 1
 filas_compras = [RRF[n] for e, n, f, fa, o, t in LINEAS if t in ("gc", "compra")]
 lineas_compras = {e for e, n, f, fa, o, t in LINEAS if t in ("gc", "compra")}
@@ -1223,8 +1236,10 @@ for i, m in enumerate(fuentes.MESES_AAAAMM):
     if i >= HASTA or m not in fuentes.CONTROL_COMPRAS:
         continue
     tot, agg, arch = fuentes.CONTROL_COMPRAS[m]
-    excl = sum(v for c, v in agg.items() if c.startswith("EXCLUIDO"))
-    sin_linea = {c: v for c, v in agg.items() if c not in lineas_compras and not c.startswith("EXCLUIDO") and abs(v) > 0.005}
+    # las facturas del banco no van al Balance: los gastos bancarios salen solo del extracto (03/12)
+    excl = sum(v for c, v in agg.items() if c.startswith("EXCLUIDO") or c == "Gastos Bancarios")
+    sin_linea = {c: v for c, v in agg.items() if c not in lineas_compras and not c.startswith("EXCLUIDO")
+                 and c != "Gastos Bancarios" and abs(v) > 0.005}
     col = L(2 + i)
     og.cell(r, 1, MESES[i])
     og.cell(r, 2, arch)
@@ -1283,6 +1298,11 @@ if BOL_AVISOS:
     og.cell(r, 1, "Boletas que no se pudieron leer (cargar el importe a mano o volver a bajarlas con recibo-pyp-quilmes): " + "; ".join(BOL_AVISOS))
     r += 1
 og.cell(r, 1, "Sindicatos y obras sociales (T&S): " + ("; ".join(SIND_NOTAS) or "sin pagos de FATFA, OSPF ni ADEF"))
+r += 1
+og.cell(r, 1, "Gastos bancarios (extractos depurados con extractico, 'Comisiones y gastos'): "
+        + ("; ".join(GB_NOTAS) if GB_NOTAS else "sin extractos depurados en la carpeta de bancos")
+        + ". Facturas del banco en compras (solo referencia, no van al Balance): "
+        + f"{sum(COMPRAS_V.get('Gastos Bancarios', [0.0] * 12)[:HASTA]):,.2f}")
 r += 1
 og.cell(r, 1, "Municipalidad (ABL y servicios generales, T&S): " + ("; ".join(MUNI_NOTAS) or "sin pagos de tasas municipales ni ABL"))
 r += 1
