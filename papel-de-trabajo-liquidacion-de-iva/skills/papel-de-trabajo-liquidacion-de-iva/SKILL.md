@@ -5,7 +5,7 @@ description: Etapa 2 del papel de trabajo mensual de una farmacia/sociedad (la e
 
 # Papel de trabajo para la DDJJ de IVA (etapa 2)
 
-Se trabaja sobre el papel de trabajo del mes que armó la etapa 1 (ventas para TSH e IIBB, plugin `papel-trabajo-ventas-tsh`).
+Se trabaja sobre el papel de trabajo del mes que armó la etapa 1 (ventas para TSH e IIBB, plugin `papel-trabajo-liquidacion-iibb`).
 Lo hace un solo script de Playwright, con login automático (planilla de claves del estudio). No pedir ni escribir contraseñas.
 Los 8 pasos se corren de una, sin pedir OK entre pasos; la única pausa es un proveedor NO CLASIFICADO (paso 7).
 Al final se informa el resultado de todos los pasos juntos.

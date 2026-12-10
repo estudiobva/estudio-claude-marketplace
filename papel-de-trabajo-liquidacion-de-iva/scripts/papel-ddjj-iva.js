@@ -417,7 +417,7 @@ async function paso8() {
 }
 
 (async () => {
-  if (!fs.existsSync(PA)) fail(`No existe el papel ${PA}: la etapa 1 (papel-trabajo-ventas-tsh) no esta hecha${SUB ? '' : ' (si esta en controles: --subcarpeta=controles)'}.`, { code: 'sin_papel' });
+  if (!fs.existsSync(PA)) fail(`No existe el papel ${PA}: la etapa 1 (papel-trabajo-liquidacion-iibb) no esta hecha${SUB ? '' : ' (si esta en controles: --subcarpeta=controles)'}.`, { code: 'sin_papel' });
   if (P.abiertoEnExcel(PA)) fail('El papel esta abierto en Excel: cerrarlo y volver a correr.', { code: 'papel_abierto' });
   const sol = (await P.correr(P.PYTHON, [path.join(SCRIPTS, 'solapas.py'), PA])).json;
   const solapas = (sol && sol.solapas) || [];
