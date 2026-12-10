@@ -178,7 +178,9 @@ def leer_zetti(ws):
         if isinstance(v[cn], (int, float)) and not isinstance(v[cn], bool):
             pv, nro = v[cn], v[cn + 1]
         else:
-            pv, _, nro = str(v[cn] or '').partition('-')
+            # '0012-00000581' (carpeta IVA) o un Z con PV y numero juntos en D: '00007-0001695-'
+            # o separados por espacio: '00013 00000435'
+            pv, _, nro = re.sub(r'\s+', '-', str(v[cn] or '').strip().strip('-')).partition('-')
         tc = str(v[c['tc']] or '').strip().upper()
         m = str(v[c['m']] or '').strip().upper()
         out.append({'fecha': fecha, 'tc': tc, 'm': m, 'tc_zetti': f'{tc} {m}'.strip(),
@@ -703,7 +705,10 @@ def redactar_observaciones(filas, dif_mes, tol):
                          + ") que no esta en Zetti: posible comprobante anulado o emitido en cero. No afecta los totales.")
             continue
 
-        if abs(d) <= tol * 4 and not rg['dif_mc_portal']:
+        # Redondeo solo si TAMBIEN coinciden exento, gravado e IVA: un Z con el mismo total y otra
+        # composicion (caso real: gravado 3.064.446,29 en Zetti contra 306.446,29 en ARCA) no es redondeo.
+        if abs(d) <= tol * 4 and not rg['dif_mc_portal'] \
+                and not (z and p and any(abs(z[k] - p[k]) > tol * 4 for k, _ in COMPS)):
             rg['obs'] = ('Diferencia minima de redondeo en el cierre Z, sin relevancia' if tiq else
                          'Diferencia minima de redondeo entre Zetti y Portal IVA, sin relevancia')
             continue
