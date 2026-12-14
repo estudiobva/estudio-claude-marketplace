@@ -2,31 +2,42 @@
 /**
  * papel-ventas.js — etapa 1 del papel de trabajo de ventas (TSH / IIBB) de punta a punta.
  *
- *   node scripts/papel-ventas.js --cuit=<CUIT> --periodos=202509,202510,202511
- *   node scripts/papel-ventas.js --cuit=<CUIT> --desde=202601 --hasta=202609
- *   node scripts/papel-ventas.js --cuit=<CUIT> --periodos=202609 --subcarpeta=
- *   node scripts/papel-ventas.js --cuit=<CUIT> --solo-cruce            (todos los meses de la subcarpeta)
+ *   node scripts/papel-ventas.js --cuit=<CUIT> --periodos=202611                (mes en curso)
+ *   node scripts/papel-ventas.js --cuit=<CUIT> --desde=202601 --hasta=202609   (periodos cerrados)
+ *   node scripts/papel-ventas.js --cuit=<CUIT> --periodos=202509 --subcarpeta=controles
+ *   node scripts/papel-ventas.js --cuit=<CUIT> --periodos=202611 --solo-cruce
  *
- * Por cada periodo, en 01-Impuestos Mensuales/<subcarpeta>/AAAAMM de la sociedad:
+ * Uso principal: el papel de ventas del MES EN CURSO de liquidacion (DDJJ de IVA todavia sin
+ * presentar). Excepcion: periodos viejos ya cerrados, con la DDJJ presentada.
+ *
+ * Por cada periodo, en la carpeta del mes de la sociedad (01-Impuestos Mensuales/AAAAMM):
  *   1. Zetti 5.6.5 (Playwright, login automatico) -> "AAAAMM- papeles de trabajo- <Farmacia>.xlsx"
  *      con las solapas Ventas Zetti y Ventas Zetti (depurado).
- *   2. Libro IVA Ventas de la DDJJ PRESENTADA (plugin portal-iva-descarga --presentada, solo lectura)
- *      -> "AAAAMM - PORTAL IVA - VENTAS.xlsx". Si no coincide con la DDJJ, el mes se frena.
+ *   2. Libro IVA Ventas (plugin portal-iva-descarga, solo lectura) -> "AAAAMM - PORTAL IVA - VENTAS.xlsx":
+ *      - periodo cerrado: el de la DDJJ PRESENTADA (--presentada). Si no coincide con la DDJJ, el mes se frena.
+ *      - mes en curso (ARCA responde sin_presentacion): el BORRADOR, importando desde ARCA.
  *   3. Mis Comprobantes emitidos (plugin cruce-ventas-3-fuentes, solo lectura)
  *      -> "AAAAMM - MIS COMPROBANTES - EMITIDOS.xlsx".
  *   4. armar_papel.py: pega Portal y MC, TOTAL de MC, depura PV y arma el cuadro resumen.
- * Al final, con todos los meses armados, el cruce de ventas (solapa "cruce ventas") de cada mes
- * y un resumen: Zetti - Portal IVA, estados y observaciones para revisar.
+ * Al final, el cruce de ventas (solapa "cruce ventas") de los meses ARMADOS EN ESTA CORRIDA y un
+ * resumen: Zetti - Portal IVA, estados y observaciones para revisar.
+ *
+ * Solo toca los periodos pedidos y nunca pisa trabajo hecho:
+ *   - un mes con el papel completo se saltea, y tampoco se le corre el cruce;
+ *   - si en la carpeta ya estan el Portal IVA o Mis Comprobantes del mes (sin papel), no se pisan;
+ *   - un papel que ya tiene la solapa "cruce ventas" no se vuelve a cruzar (cruce_3_fuentes.py la
+ *     borra y la rehace: se perderian observaciones y resaltados cargados a mano).
  *
  * Argumentos:
  *   --cuit          CUIT de la sociedad (la carpeta se busca por CUIT en la unidad compartida).
- *   --periodos      AAAAMM separados por coma. O --desde / --hasta (AAAAMM o MM/AAAA).
- *   --subcarpeta    Default "controles" (01-Impuestos Mensuales/controles/AAAAMM).
- *                   --subcarpeta= (vacio) deja el papel en la carpeta del mes (01-Impuestos Mensuales/AAAAMM).
- *   --si-existe     saltear (default: el mes con papel completo no se rehace) | reemplazar.
+ *   --periodos      AAAAMM separados por coma. O --desde / --hasta (AAAAMM o MM/AAAA). Obligatorio.
+ *   --subcarpeta    Solo si el usuario lo pide (ej. controles -> 01-Impuestos Mensuales/controles/AAAAMM).
+ *                   Default: la carpeta del mes (01-Impuestos Mensuales/AAAAMM).
+ *   --si-existe     saltear (default: el mes con papel completo no se rehace) | reemplazar (solo si lo piden).
  *   --forzar        Rehace aunque el papel ya tenga solapas de la etapa 2 (Compras ...). Sin esto, no lo toca.
  *   --sin-cruce     No corre el cruce al final.
- *   --solo-cruce    Solo el cruce y el resumen (sin --periodos: todos los meses de la subcarpeta).
+ *   --solo-cruce    Solo el cruce y el resumen de los --periodos indicados.
+ *   --rehacer-cruce Vuelve a cruzar aunque el papel ya tenga "cruce ventas" (solo si lo piden).
  *   --excepcion     Se pasa a depurar_pv / cruce (ej. "2:NC B").
  *   --ver           Navegador visible (solo si se pide).
  *
@@ -51,12 +62,13 @@ const log = (m) => process.stderr.write(`[papel-ventas ${new Date().toTimeString
 
 const CUIT = String(args.cuit || '').replace(/\D/g, '');
 if (CUIT.length !== 11) fail('Falta --cuit (11 digitos)');
-const SUB = 'subcarpeta' in args ? String(args.subcarpeta).trim() : 'controles';
+const SUB = String(args.subcarpeta || '').trim();
 const SI_EXISTE = String(args['si-existe'] || 'saltear').toLowerCase();
 if (!['saltear', 'reemplazar'].includes(SI_EXISTE)) fail('--si-existe tiene que ser saltear o reemplazar');
 const FORZAR = 'forzar' in args;
 const SOLO_CRUCE = 'solo-cruce' in args;
 const SIN_CRUCE = 'sin-cruce' in args;
+const REHACER_CRUCE = 'rehacer-cruce' in args;
 const EXC = args.excepcion ? [`--excepcion=${args.excepcion}`] : [];
 const SCRIPTS = __dirname;
 const SALIDAS = path.join(process.env.BVA_SALIDAS_PATH || path.join(os.homedir(), 'Documents', 'BVA-salidas'), 'papel-ventas-tsh');
@@ -82,13 +94,8 @@ function periodos() {
     if (!d || !h || d > h) fail('--desde / --hasta: AAAAMM o MM/AAAA, desde <= hasta');
     return P.rangoPeriodos(d, h);
   }
-  if (SOLO_CRUCE) {
-    const base = SUB ? path.join(MENSUALES, SUB) : MENSUALES;
-    const anios = fs.existsSync(base) ? fs.readdirSync(base).filter((d) => /^\d{4}$/.test(d)).map((a) => path.join(base, a)) : [];
-    const meses = [base, ...anios].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d) : []).filter((x) => /^\d{6}$/.test(x)));
-    return [...new Set(meses)].sort().filter((per) => fs.existsSync(papelDe(per)));
-  }
-  fail('Faltan --periodos (o --desde/--hasta)');
+  // Sin periodos no se hace nada (tampoco con --solo-cruce): nunca se recorren todos los meses.
+  fail('Faltan --periodos (o --desde/--hasta): solo se procesan los periodos pedidos');
 }
 
 async function solapas(xlsx) {
@@ -124,6 +131,12 @@ async function unMes(per, pPortal, pMc) {
     }
     fila.respaldo = respaldar(PA);
     log(`${per}: respaldo del papel anterior en ${fila.respaldo}`);
+  } else if (SI_EXISTE !== 'reemplazar') {
+    // Sin papel pero con el Portal IVA o Mis Comprobantes ya en la carpeta del mes: no se pisan.
+    const ya = [`${per} - PORTAL IVA - VENTAS.xlsx`, `${per} - MIS COMPROBANTES - EMITIDOS.xlsx`].filter((f) => fs.existsSync(path.join(D, f)));
+    if (ya.length) {
+      return { ...fila, paso: 'papel', salteado: true, error: `Ya existen en ${D}: ${ya.join(', ')}. No los piso; --si-existe=reemplazar solo si el usuario lo pide.` };
+    }
   }
   fs.mkdirSync(D, { recursive: true });
 
@@ -139,7 +152,8 @@ async function unMes(per, pPortal, pMc) {
   fila.zetti = r.json && { comprobantes: r.json.comprobantes, totales: r.json.totales, control_total_reporte: r.json.control_total_reporte,
     por_jurisdiccion: r.json.por_jurisdiccion, locales: r.json.locales, ...(r.json.aviso_nro ? { aviso_nro: r.json.aviso_nro } : {}) };
 
-  // 2. Portal IVA, DDJJ presentada
+  // 2. Portal IVA: periodo cerrado -> DDJJ presentada; mes en curso (sin_presentacion) -> borrador
+  let origen = 'ddjj_presentada';
   for (let i = 1; i <= 2; i++) {
     log(`${per}: 2/4 Libro IVA Ventas de la DDJJ presentada${i > 1 ? ' (reintento)' : ''}`);
     r = await P.correr(process.execPath, ['scripts/portal-iva-descarga.js', `--cuit=${CUIT}`, `--periodo=${P.mmaaaa(per)}`, '--presentada', '--libros=ventas', '--no-archivar'], { cwd: pPortal, log, prefijo: '   ' });
@@ -148,6 +162,16 @@ async function unMes(per, pPortal, pMc) {
     if (CORTES_ARCA.includes(c)) return { ...fila, paso: 'portal', error: errorDe(r), code: c, corte: true };
     if (c === 'sin_presentacion' || /no coincide con la DDJJ/i.test(errorDe(r))) break;
   }
+  if (r.code !== 0 && codeDe(r) === 'sin_presentacion') {
+    origen = 'borrador';
+    for (let i = 1; i <= 2; i++) {
+      log(`${per}: 2/4 mes en curso, sin DDJJ presentada: Libro IVA Ventas del borrador (importa desde ARCA)${i > 1 ? ' (reintento)' : ''}`);
+      r = await P.correr(process.execPath, ['scripts/portal-iva-descarga.js', `--cuit=${CUIT}`, `--periodo=${P.mmaaaa(per)}`, '--libros=ventas', '--no-archivar'], { cwd: pPortal, log, prefijo: '   ' });
+      if (r.code === 0) break;
+      const c = codeDe(r);
+      if (CORTES_ARCA.includes(c)) return { ...fila, paso: 'portal', error: errorDe(r), code: c, corte: true };
+    }
+  }
   const libro = r.json && (r.json.libros || [])[0];
   if (r.code !== 0 || !libro || !libro.archivo) {
     return { ...fila, paso: 'portal', error: errorDe(r), code: codeDe(r),
@@ -155,7 +179,7 @@ async function unMes(per, pPortal, pMc) {
   }
   const portal = path.join(D, `${per} - PORTAL IVA - VENTAS.xlsx`);
   fs.copyFileSync(libro.archivo, portal);
-  fila.portal = { ddjj: r.json.ddjj, filas: libro.filas, control_ddjj: libro.control_ddjj };
+  fila.portal = { origen, ddjj: r.json.ddjj, filas: libro.filas, control_ddjj: libro.control_ddjj };
 
   // 3. Mis Comprobantes emitidos
   for (let i = 1; i <= 2; i++) {
@@ -191,6 +215,10 @@ async function cruce(per) {
   const PA = papelDe(per);
   if (!fs.existsSync(PA)) return { periodo: per, ok: false, error: 'no hay papel' };
   if (P.abiertoEnExcel(PA)) return { periodo: per, ok: false, error: 'el papel esta abierto en Excel' };
+  if (!REHACER_CRUCE && (await solapas(PA)).includes('cruce ventas')) {
+    log(`${per}: el papel ya tiene "cruce ventas", no lo vuelvo a cruzar (--rehacer-cruce solo si lo piden)`);
+    return { periodo: per, ok: true, salteado: true, nota: 'ya tenia la solapa cruce ventas: no se reescribe' };
+  }
   log(`${per}: cruce de ventas`);
   const r = await P.correr(P.PYTHON, [path.join(SCRIPTS, 'cruce_3_fuentes.py'), `--papel=${PA}`, ...EXC], { cwd: SCRIPTS, log, prefijo: '   ' });
   if (r.code !== 0 || !r.json || r.json.error) return { periodo: per, ok: false, error: errorDe(r) };
@@ -229,8 +257,9 @@ async function cruce(per) {
   }
 
   if (!SIN_CRUCE && codigo !== 3) {
-    // El cruce mira el mes anterior y el siguiente: se corre con todos los meses ya armados.
-    const aCruzar = SOLO_CRUCE ? PERS : PERS.filter((p) => (salida.meses.find((m) => m.periodo === p) || {}).ok);
+    // El cruce mira el mes anterior y el siguiente (solo los lee): se corre con todos los meses ya armados,
+    // y solo sobre los que se armaron en esta corrida (un mes salteado no se vuelve a cruzar).
+    const aCruzar = SOLO_CRUCE ? PERS : PERS.filter((p) => { const m = salida.meses.find((x) => x.periodo === p) || {}; return m.ok && !m.salteado; });
     for (const per of aCruzar) salida.cruce.push(await cruce(per));
   }
 

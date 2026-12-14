@@ -196,9 +196,9 @@
       "category": "contabilidad"
     },
     {
-      "name": "papel-trabajo-ventas-tsh",
-      "source": "./papel-trabajo-ventas-tsh",
-      "description": "Etapa 1 del papel de trabajo de ventas (TSH / IIBB), de punta a punta con un script de Playwright: baja Zetti 5.6.5, el Libro IVA Ventas de la DDJJ presentada y Mis Comprobantes de uno o varios meses, arma el papel con depurado y cuadro resumen, y cruza las tres fuentes separando corrimientos y cortes de mes de las diferencias reales.",
+      "name": "papel-trabajo-liquidacion-iibb",
+      "source": "./papel-trabajo-liquidacion-iibb",
+      "description": "Etapa 1 del papel de trabajo de ventas (TSH / IIBB), de punta a punta con un script de Playwright: para el mes en curso (Libro IVA Ventas del borrador) o, como excepción, períodos cerrados (DDJJ presentada), baja Zetti 5.6.5, el Libro IVA Ventas y Mis Comprobantes, lo deja en la carpeta del mes, arma el papel con depurado y cuadro resumen, y cruza las tres fuentes separando corrimientos y cortes de mes de las diferencias reales.",
       "category": "contabilidad"
     },
     {
