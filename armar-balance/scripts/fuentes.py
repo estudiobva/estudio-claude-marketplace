@@ -14,6 +14,57 @@ import os
 import unicodedata
 
 import openpyxl
+import hashlib as _hashlib
+import tempfile as _tempfile
+
+
+# ----------------------------------------------------------------------------- papeles en .xls (04/12/2026)
+# Varios papeles de trabajo mensuales están en Excel viejo (.xls). openpyxl no los abre: se convierten a .xlsx en
+# una carpeta temporal (solo valores, que es lo que el .xls trae guardado) y se leen igual que el resto. La ruta que
+# queda en el Balance (vínculos, notas) es la del .xls original.
+_load_xlsx = openpyxl.load_workbook
+
+
+def _xls_a_xlsx(path):
+    import xlrd
+    st = os.stat(path)
+    dst = os.path.join(_tempfile.gettempdir(), "armar-balance-xls",
+                       _hashlib.md5(f"{path}|{st.st_mtime}|{st.st_size}".encode()).hexdigest() + ".xlsx")
+    if os.path.exists(dst):
+        return dst
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    bk = xlrd.open_workbook(path)
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for sh in bk.sheets():
+        ws = wb.create_sheet(sh.name[:31])
+        for r in range(sh.nrows):
+            for c in range(sh.ncols):
+                cel = sh.cell(r, c)
+                v = cel.value
+                if cel.ctype == xlrd.XL_CELL_EMPTY or v == "":
+                    continue
+                if cel.ctype == xlrd.XL_CELL_DATE:
+                    try:
+                        v = xlrd.xldate.xldate_as_datetime(v, bk.datemode)
+                    except Exception:
+                        pass
+                elif cel.ctype == xlrd.XL_CELL_ERROR:
+                    continue
+                elif cel.ctype == xlrd.XL_CELL_BOOLEAN:
+                    v = bool(v)
+                ws.cell(r + 1, c + 1, v)
+    wb.save(dst)
+    return dst
+
+
+def _load_workbook(filename, *a, **k):
+    if isinstance(filename, str) and filename.lower().endswith(".xls"):
+        filename = _xls_a_xlsx(filename)
+    return _load_xlsx(filename, *a, **k)
+
+
+openpyxl.load_workbook = _load_workbook
 
 import re as _re
 import sys as _sys
@@ -115,9 +166,9 @@ def _parece_papel(nombre):
     papeles válidos). Nunca "NO VA", "no usar" ni el AUTOMATICO. El formato (hoja de compras con los encabezados
     del Portal IVA, o las hojas de ventas/liquidación) lo valida quien lo lee: nombre parecido + mismo formato = válido."""
     fl = _sin_tildes(nombre.lower())
-    if not fl.endswith(".xlsx") or nombre.startswith("~$") or _re.search(r"no va|no usar|automatico", fl):
+    if not fl.endswith((".xlsx", ".xls")) or nombre.startswith("~$") or _re.search(r"no va|no usar|automatico", fl):
         return False
-    base = fl[:-5]
+    base = fl.rsplit(".", 1)[0]
     if _re.search(r"pap[a-z]{0,2}l|trab[a-z]{0,2}j", _re.sub(r"[^a-z]", "", base)):  # papel, papeles, papaeles, pdetrabajo, trababjo
         return True
     return any(len(t) >= 5 and difflib.SequenceMatcher(None, t, w).ratio() >= 0.8
@@ -140,7 +191,7 @@ def _papeles_mes(aaaamm):
                 cands.append(os.path.join(base, f))
     def clave(p):
         m = _re.search(r"\(v(\d+)\)", os.path.basename(p).lower())
-        return (int(m.group(1)) if m else 1, os.path.getmtime(p))
+        return (int(m.group(1)) if m else 1, p.lower().endswith(".xlsx"), os.path.getmtime(p))  # .xlsx antes que .xls
     return sorted(cands, key=clave, reverse=True)
 
 
@@ -487,9 +538,11 @@ def _num_tras(row, etiqueta_idx):
 def papel_trabajo_liq(aaaamm):
     """Ventas, IIBB, IVA prorrateo y Seguridad e Higiene del papel de trabajo MENSUAL (para los meses que no están en
     ningún papel de liquidaciones). Dos formatos: el de hojas LIQUI / tasas-IIBB y el de etapas 1-2 (Ventas portal iva
-    con cuadro TOTAL VENTAS e imputacion compras). Lo que el papel no trae queda sin dato. -> ({concepto: valor}, archivo)"""
+    con cuadro TOTAL VENTAS e imputacion compras). Lo que el papel no trae queda sin dato. Cada concepto sale del primer papel que lo tiene (.xlsx antes que
+    .xls, y la copia de controles/ al final). -> ({concepto: valor}, {concepto: archivo})"""
     ctrl = os.path.join(IMP, "controles", aaaamm)  # copias de la etapa 1 (solo ventas), último recurso
     extra = sorted(os.path.join(ctrl, f) for f in os.listdir(ctrl) if _parece_papel(f)) if os.path.isdir(ctrl) else []
+    acc, src = {}, {}  # concepto -> valor / archivo de donde salió
     for p in _papeles_mes(aaaamm) + extra:
         try:
             wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
@@ -520,6 +573,28 @@ def papel_trabajo_liq(aaaamm):
                         if izq:
                             d["IIBB"] = izq[-1]
                             _CELDA_TRAB[(p, "IIBB")] = loc
+                    elif t.startswith("RUBRO 1") and "DETERMINACION" in t and "IIBB" not in d:   # formato viejo, hoja IIBB
+                        tot, hay = 0.0, False
+                        for r2 in rows[i + 1:i + 15]:
+                            if any(isinstance(y, str) and _sin_tildes(y).strip().upper().startswith("RUBRO 2") for y in r2):
+                                break
+                            ns = [y for y in r2 if isinstance(y, (int, float))]
+                            if len(ns) >= 3 and ns[0] >= 100000 and 0 < ns[1] < 1:   # actividad, alícuota, base…, impuesto
+                                tot += ns[-1]
+                                hay = True
+                        if hay:
+                            d["IIBB"] = tot
+                            _CELDA_TRAB[(p, "IIBB")] = loc
+                    elif t == "NO COMP" and "IVA Prorrateo" not in d:   # formato viejo, hoja LIQUI IVA: IVA no computable
+                        izq = [y for y in r[:j] if isinstance(y, (int, float))]
+                        if izq:
+                            d["IVA Prorrateo"] = izq[-1]
+                            _CELDA_TRAB[(p, "IVA Prorrateo")] = loc
+                    elif t.startswith("SEG E HIG") and "Seguridad e Higiene" not in d and n.lower().startswith("tasas"):
+                        izq = [y for y in r[:j] if isinstance(y, (int, float))]   # gravado, alícuota, TOTAL
+                        if izq:
+                            d["Seguridad e Higiene"] = izq[-1]
+                            _CELDA_TRAB[(p, "Seguridad e Higiene")] = loc
                     elif t.startswith("IVA SERVICIOS NO COMPUTABLE") and "IVA Prorrateo" not in d:
                         v = _num_tras(r, j)
                         if v is not None:
@@ -535,9 +610,10 @@ def papel_trabajo_liq(aaaamm):
             if v:
                 d.update(v)
                 _CELDA_TRAB[(p, "Ventas gravadas")] = _CELDA_TRAB[(p, "Ventas exentas y no gravadas")] = "'Ventas portal iva'!A1"
-        if d:
-            return {k: round(float(v), 2) for k, v in d.items()}, p
-    return {}, None
+        for k, v in d.items():  # cada concepto del primer papel que lo tiene (04/12: el .xls trae IIBB y tasas,
+            if k not in acc:     # la copia de controles/ trae las ventas netas)
+                acc[k], src[k] = round(float(v), 2), p
+    return acc, src
 
 
 def _ventas_de_hoja(wb):
@@ -594,7 +670,7 @@ def liquidaciones():
                     trabajo[m] = papel_trabajo_liq(m)
                 t, pt = trabajo[m]
                 if c in t:
-                    vals[c][i], LIQ_ORIGEN[c][i] = t[c], ("TRABAJO", pt)
+                    vals[c][i], LIQ_ORIGEN[c][i] = t[c], ("TRABAJO", pt.get(c))
                 elif e is not None and c not in CERO_ES_FALTA:
                     vals[c][i], LIQ_ORIGEN[c][i] = e[0], ("", e[1])
     for c in vals:
