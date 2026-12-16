@@ -50,6 +50,7 @@ NS = ['N', 'O', 'P', 'Q', 'R', 'S']
 IVAS = ['V', 'X', 'Z', 'AB', 'AD']
 GRAV_EXENTO = ['K', 'L', 'T', 'U', 'Y', 'AA', 'AC']
 NETOS = ['T', 'U', 'W', 'Y', 'AA', 'AC']
+RESTO_SIN_IVA = ['K', 'L'] + NETOS + IVAS  # ya cargado en otra columna: no se suma otra vez en No Gravado
 FMT = '#,##0.00;[Red]-#,##0.00'
 PERC_TIT = 'Percepciones y otros impuestos'
 TITULO_DETALLE = 'Detalle por cuenta contable'
@@ -140,7 +141,7 @@ def main():
         """H - (N a S) de los comprobantes sin IVA discriminado."""
         tipos = '{' + ','.join(str(t) for t in SIN_IVA) + '}'
         f = f'SUM(SUMIFS({rng("H")},{rng("AG")},"{crit}",{rng("B")},{tipos}))'
-        for c in NS:
+        for c in NS + RESTO_SIN_IVA:
             f += f'-SUM(SUMIFS({rng(c)},{rng("AG")},"{crit}",{rng("B")},{tipos}))'
         return f
 
@@ -150,7 +151,7 @@ def main():
             if pred(d):
                 tot += sum(d[c] for c in cols)
                 if con_sin_iva and d['tipo'] in SIN_IVA:
-                    tot += d['H'] - sum(d[c] for c in NS)
+                    tot += d['H'] - sum(d[c] for c in NS + RESTO_SIN_IVA)
         return round(tot, 2)
 
     def escribir(c, v, bold=False, fmt=FMT):

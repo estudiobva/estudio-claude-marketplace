@@ -173,9 +173,10 @@ el resto (la fila TOTAL queda visible). No cambia datos. Suelen ser las que no v
   renglón por factura con proveedor, comprobante, fila y alícuota, y en la columna IVA `=+J<fila>*0,27` (Grav × alícuota).
   A veces todo exento ("todo exento / no gravado, sin IVA" con 0). Si se vuelve a correr, el bloque se reemplaza.
 - **Importes negativos sin ser NC:** NO se agrega; en "Compras Zetti", al costado, "No lo tomamos porque esta mal cargado".
-- **Facturas B o C de servicios** (ej. EDESUR o METROGAS FC B, sin IVA discriminado): solo Importe Total (+ percepciones),
-  Exento en 0, como las trae ARCA; el cuadro y la imputación ya suman H − N a S en No Gravado (con el exento cargado
-  quedaba contado dos veces).
+- **Facturas B de servicios** (ej. EDESUR FC B): se cargan como las carga Zetti (exento, neto, IVA y percepciones),
+  igual que las A. No pasarlas a "solo Importe Total" (pedido de la usuaria 2026-12-16). No hay facturas C de
+  servicios. El cuadro y la imputación suman en No Gravado solo lo que no está en ninguna columna, así que no se
+  duplican (Soy Luna 202611: el control pasó de 729.613,86 a 0,03).
 - Columnas como las carga ARCA: Exen → Importe Exento, P/R IIBB → Perc. IIBB, P/R IVA → Perc. IVA, P/R IG → Per. Otros
   Imp. Nac., Total Neto Gravado y Total IVA. Si ya está en el Portal (CUIT + PV + número), no se duplica.
 - La columna AG queda libre; la fila TOTAL (=SUM) se rehace hasta la última fila nueva y la nota suma los agregados.
@@ -200,7 +201,7 @@ IVA, el total general), una fila libre antes del TOTAL; debajo "OTROS CONCEPTOS"
 importes en X. Letra Aptos Narrow 11; encabezado en negrita con relleno gris (blanco del tema oscurecido 15 %) de U a AD;
 recuadro grueso del encabezado al TOTAL PORTAL IVA (U a AE) y el TOTAL con línea fina arriba y gruesa abajo.
 Otros conceptos y control con líneas finas, sin relleno.
-No Gravado de los tipos sin IVA con SUMPRODUCT (H − N a S). Fórmulas
+No Gravado de los tipos sin IVA con SUMPRODUCT: lo que no está cargado en ninguna columna, H − N a S − los nueve conceptos (si vienen solo con el total, como los trae ARCA, es H − N a S). Fórmulas
 SUMIFS vivas sobre las filas 2 a la última de comprobantes; no hay Excel para recalcular, así que el script verifica
 calculando lo mismo en Python e imprime los totales y la diferencia del control (sale con código 2 si es de $1 o más).
 Si se vuelve a correr, borra lo que hay debajo de la nota y lo rehace. Informar los totales del cuadro, los
@@ -249,12 +250,12 @@ comprobantes), según la clasificación de la columna AG (paso 7):
 
 - **Resumen global (filas 3 a 5):** CMV (AG = "CMV"), SERVICIOS (todo lo demás) y Total. Columnas: Comprobantes,
   Neto Gravado (T + U + W + Y + AA + AC, los netos de cada alícuota; no AE, que en filas agregadas a mano suele quedar
-  vacía), No Gravado (K, y en los tipos sin IVA discriminado 6, 7, 8, 11, 12, 13, 15, 111 y los tiques 113 a 116 (ej. Tique NC C de $75 en Sanar 10 202607) además H − N a S, como el cuadro del
+  vacía), No Gravado (K, y en los tipos sin IVA discriminado 6, 7, 8, 11, 12, 13, 15, 111 y los tiques 113 a 116 (ej. Tique NC C de $75 en Sanar 10 202607) además lo que no está cargado en ninguna columna, H − N a S − K − L − netos − IVA, como el cuadro del
   paso 7), Exento (L), IVA (V + X + Z + AB + AD), Percepciones y otros impuestos (N a S, todo junto) e Importe
   Total (H): neto + no gravado + exento + IVA + percepciones = Importe Total en cada fila. Si la plantilla tiene
   Importe Total en G, se agrega la columna de percepciones en G y el total pasa a H.
 - **Detalle por cuenta contable (fila 9 en adelante, CMV incluido):** Comprobantes y "gravado + exento" = K + L + T + U + Y + AA + AC
-  (más el mismo agregado de los tipos sin IVA, H − N a S, si no las facturas C quedarían en cero). **Nunca incluye
+  (más el mismo agregado de los tipos sin IVA, lo no cargado en ninguna columna, si no las facturas C quedarían en cero). **Nunca incluye
   percepciones ni otros impuestos.** Se mantienen las cuentas de la
   plantilla aunque den cero y se **agregan las que aparezcan en AG y falten**, en orden alfabético; al pie, fila Total.
 

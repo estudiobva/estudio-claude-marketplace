@@ -148,7 +148,10 @@ def main():
 
     def sumproduct_sin_iva(tipo, grupo):
         cond = '="CMV"' if grupo == 'MERCADERIA' else '<>"CMV"'
-        resta = ''.join(f'-{rng(c)}' for c in NS)
+        # solo lo que no esta cargado en ninguna columna (percepciones ni conceptos del cuadro): si viene
+        # solo con el total (como los trae ARCA) es H - N a S; si viene desglosado (FC B de servicios cargada
+        # como en Zetti) no se duplica
+        resta = ''.join(f'-{rng(c)}' for c in NS + [col for _, col in CONCEPTOS])
         return f'SUMPRODUCT(({rng("B")}={tipo})*({rng("AG")}{cond})*({rng("H")}{resta}))'
 
     def valor(col, tipo, grupo):
@@ -185,7 +188,8 @@ def main():
             v = valor(col, tipo, grupo)
             if col == 'K' and tipo in SIN_IVA:
                 f += '+' + sumproduct_sin_iva(tipo, grupo)
-                v += valor('H', tipo, grupo) - sum(valor(c, tipo, grupo) for c in NS)
+                v += valor('H', tipo, grupo) - sum(valor(c, tipo, grupo)
+                                                   for c in NS + [col for _, col in CONCEPTOS])
             estilo(ws.cell(r, V + k, '=' + f), fmt=FMT)
             fila[t] = v
         estilo(ws.cell(r, AE, grupo), red=es_nc)
