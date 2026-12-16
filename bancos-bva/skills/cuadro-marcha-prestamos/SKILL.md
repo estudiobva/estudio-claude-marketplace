@@ -15,6 +15,10 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && node scripts/cuadro-marcha.js
 | `--cuit` / `--nombre` | Solo esa sociedad (nombre de la carpeta de la unidad). |
 | `--salida` | Default `~/Documents/BVA-salidas/cuadro-marcha/` (o `BVA_SALIDAS_PATH`). |
 | `--unidad` | Archiva en `[Sociedad]/03-Bancos y Conciliaciones/[BANCO]/Prestamos/`. |
+| `--pendientes[=N]` | Solo lo que falta: saltea las sociedades leídas bien en los últimos N días (default 15) y las suma a la planilla con su fecha. Es lo que hay que correr después de un corte. |
+| `--cierre=AAAA-MM-DD` | Capital e intereses pagados a esa fecha, un JSON por sociedad con el formato `prestamos` del config de `armar-balance` (`cierre-<fecha>/prestamos-<sociedad>.json`). Para revisar: no toca los Balances. |
+| `--solo-extractos` | No entra a ningún banco: control contra los extractos (y `--cierre`) con lo último leído. |
+| `--sin-extractos` | Saltea ese control. |
 | `--relevar` | Guarda texto + captura de la pantalla de préstamos de cada empresa en `~/bva-inspeccion/` (para ajustar un banco). |
 | `--ver` | Navegador visible. **Solo si el usuario lo pide.** |
 
@@ -28,25 +32,63 @@ Préstamos y por cada préstamo vigente guarda:
 - `[sociedad]_[banco]_prestamo-[nro]_cuadro-marcha_[AAAA-MM-DD].pdf` + `.csv` (Macro: plan de cuotas completo).
 - Provincia no publica el plan de cuotas: `_detalle_` y `_cuotas_` (histórico) en PDF; el contrato mutuo se intenta y, si el banco falla, queda como aviso.
 
-Al final escribe `cuadro-marcha-<fecha>.json` y `cuadro-marcha-<fecha>.csv` (una fila por préstamo:
-banco, sociedad, número, capital adeudado, próxima cuota, vencimiento, cuotas pagas, archivos, avisos/errores).
-Nunca pisa archivos; siempre cierra la sesión del banco.
+Al final escribe en la carpeta de salida:
 
-## Estado por banco (09/10/2026)
+- `cuadro-marcha-<fecha>.csv`: **una fila por sociedad y banco** (o por préstamo), con su estado.
+- `cuadro-marcha-<fecha>-control-extractos.csv`: préstamos según los extractos depurados vs. el banco.
+- `cuadro-marcha-<fecha>.json`: todo junto (se guarda después de cada sociedad).
+
+Nunca pisa archivos; siempre cierra la sesión del banco. Si se corta (navegador, internet,
+sesión vencida, pantalla del banco perdida) vuelve a entrar hasta 2 veces y sigue desde la misma sociedad; si el banco dice
+que la sesión anterior sigue abierta, espera 10 minutos y prueba una vez más. Una clave rechazada
+no se reintenta nunca.
+
+### Estados
+
+| Estado | Qué significa |
+|---|---|
+| `con_prestamos` | Leídos todos, con sus archivos. |
+| `sin_prestamos` | **El banco dijo** que no tiene. Es el único estado que permite informar 0. |
+| `incompleta` | Hay préstamos (o algo) que no se pudo bajar entero. |
+| `no_leida` | No se sabe. Volver a correr con `--pendientes`. |
+| `no_figura` | El Maestro dice que opera con ese banco y el usuario no la ve. |
+| `banco_no_cubierto` | El script no entra a ese banco: leer la pantalla con Claude in Chrome. |
+
+### Qué mirar siempre y contarle al usuario
+
+1. `resumen.cuotas_vencidas`: cuotas impagas al día de la lectura.
+2. `resumen.sin_leer`: nunca decir "no tiene préstamos" de una sociedad de esta lista.
+3. `resumen.control_extractos`: `el_banco_no_lo_muestra` (está en el extracto y la pantalla no lo lista),
+   `banco_sin_leer` (hay préstamo en un banco que falta leer), `solo_en_banco`. `sin_debitos_recientes`
+   (solo en la planilla) = más de 45 días sin cuota: puede estar cancelado.
+4. Avisos `NO CIERRA` o `PLAN INCOMPLETO`: no usar ese préstamo sin mirar el PDF.
+
+Con `--cierre`, si hoy no se pudo leer una sociedad se usa su última lectura buena (hasta 30 días) y
+queda dicho en `revisar`.
+
+Límites del cierre: el capital solo sale del plan de cuotas del banco (hoy Macro). Los demás
+préstamos quedan con `capital: null` y el total en `null`, salvo los que no pagaron ninguna cuota al
+cierre (capital = importe acreditado). El extracto no separa capital de interés. **No reemplazar con
+este JSON un config que ya tenga saldos leídos a mano en BBVA, Santander, Galicia o Comafi**: usarlo
+para completar y controlar.
+
+## Estado por banco (16/12/2026)
 
 | Banco | Estado |
 |---|---|
-| Nación (BNA+) | OK, 52 empresas por "Ambientes". Sin préstamos al 08/10. NUNCA `page.goto` adentro: corta la sesión. |
-| Macro | OK, 55 empresas. SALIR en una empresa vuelve al selector; en el selector cierra. Si queda una sesión abierta, el banco bloquea 10 min (`sesion_activa`). Plan de cuotas sin descarga: PDF de la pantalla + CSV. |
-| Patagonia | OK, 5 empresas (con CUIT). Una de ellas: `sin_funcionalidad` (no tiene contratada la consulta). |
+| Nación (BNA+) | 52 empresas por "Ambientes". Sin préstamos en octubre y noviembre; el 03/12 rechazó la clave (revisarla antes de correr). Si hubiera un préstamo, lo marca `incompleta`: falta relevar esa pantalla. NUNCA `page.goto` adentro: corta la sesión. |
+| Macro | OK, 53 empresas. SALIR en una empresa vuelve al selector; en el selector cierra. Si queda una sesión abierta, el banco bloquea 10 min (`sesion_activa`). A veces responde "Actualmente no es posible realizar esta operación" y deja solo el cartel: `pantalla_perdida`, vuelve a entrar solo. Plan de cuotas sin descarga: PDF de la pantalla + CSV, más tasa, monto original y fecha de alta de la solapa Detalle. |
+| Patagonia | **Clave vencida** el 04/12 (hay que renovarla). 5 empresas (con CUIT). Lee la tabla de préstamos, pero todavía no se vio una fila real: cotejar con el PDF. Una de ellas: `sin_funcionalidad` (no tiene contratada la consulta). |
 | Provincia | OK, una sola empresa. Sin plan de cuotas online; contrato mutuo da error 500 del banco. |
-| Hipotecario | Falta la navegación. El 08/10 la clave fue rechazada ("Los datos ingresados son incorrectos"): revisar Claves_Bancos.xlsx antes de reintentar. |
-| Galicia | Falta la navegación. Login por sociedad; dos sociedades con **clave vencida** el 09/10. |
-| BBVA, Comafi, Santander | Sin navegación: BBVA y Comafi bloquean el navegador automatizado (antibots/captcha); Santander pide cambiar la clave. |
+| Hipotecario | Sin navegación: el usuario del estudio no tiene sección de préstamos. |
+| Galicia | Falta la navegación (login por sociedad). A mano: Elegir otra empresa → Financiaciones → Préstamos. |
+| BBVA, Comafi, Santander | Sin navegación: bloquean el navegador automatizado. Leerlos con Claude in Chrome; lo que figure en los extractos sale igual en el control. |
 
 Para sumar un banco: `lib/prestamos/<banco>.js` (ver `lib/prestamos/index.js`) y relevar con `--relevar`.
 
 ## Errores
+
+`empresa_equivocada` = el banco no confirmó que abrió la sociedad pedida, así que no se leyó nada.
 
 Cada error trae `code` y `que_hacer`: `credenciales_invalidas` y `bloqueado` no se reintentan;
 `sesion_activa` = esperar 10 minutos; `clave_vencida` la cambia una persona; `sin_conexion` =

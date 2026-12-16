@@ -6,7 +6,7 @@ estructura que **fisco-ar**: scripts de Playwright + skills que los usan.
 | Skill | Qué hace |
 |---|---|
 | `bancos-setup` | Instala Playwright/Chromium y corre el diagnóstico (`scripts/doctor.js`). |
-| `cuadro-marcha-prestamos` | Cuadro de marcha (plan de cuotas) de los préstamos vigentes de todas las sociedades, banco por banco (`scripts/cuadro-marcha.js`), con planilla resumen. |
+| `cuadro-marcha-prestamos` | Cuadro de marcha (plan de cuotas) de los préstamos vigentes de todas las sociedades, banco por banco (`scripts/cuadro-marcha.js`), con estado por sociedad, aviso de cuotas vencidas, control contra los extractos y capital a la fecha de cierre. |
 | `inversiones-galicia` | Extractos mensuales de inversiones (FCI FIMA) de Galicia: posición de fin de mes por fondo y suscripciones/rescates (`scripts/inversiones-galicia.js`), archivados en `03-Bancos y Conciliaciones/FCI/GALICIA/[AAAA]/`. |
 | `fci-cuadro-banco` | Cuadro mensual de FCI de una sociedad SOLO desde los resúmenes de inversiones (Galicia) y de cuenta custodia (BBVA): saldo inicial, compras, rescates, rendimiento, saldo final y cuotapartes, hoja Cuotapartes (movimiento en cantidades y composición al cierre a costo, PEPS), con controles y DRIVE - FCI de SOY solo como control (`scripts/fci/fci_banco.py`, Python). |
 | `inversiones-bbva` | Resúmenes mensuales de cuenta custodia (FCI FBA) de BBVA: saldos de cuotapartes con cotización y compras/ventas del mes. La persona entra a BBVA en su Chrome y Claude corre `navegador/inversiones-bbva-*.js` con Claude in Chrome; `scripts/archivar-inversiones-bbva.js` los archiva en `03-Bancos y Conciliaciones/FCI/BBVA/[AAAA]/`. |
