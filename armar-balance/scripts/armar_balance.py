@@ -21,6 +21,7 @@ OUT, CFGP = (sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else (sys.argv[1], s
 import os
 import json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import alquileres
 import fuentes
 
 CFG = json.load(open(CFGP, encoding="utf-8"))
@@ -147,6 +148,7 @@ def pintar_nivel(fila_rr, i, nivel):
         rr.cell(fila_rr, 2 + i).fill = f_
 
 
+ALQ = fuentes.configurar_alquileres()
 COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto()
 MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
@@ -166,6 +168,37 @@ F931_CARGADOS = []
 F931_ULT = next(((m, x) for m in reversed(fuentes.MESES_AAAAMM) for x in [fuentes.f931(m)] if x), (None, None))
 NCR = {m: fuentes.ncr_papel(m) for m in fuentes.MESES_AAAAMM if ORIGEN.get(m, ("",))[0] == "Papel"}
 MESES_PAPEL = [MESES[i] for i, m in enumerate(fuentes.MESES_AAAAMM) if ORIGEN[m][0] == "Papel"]
+
+
+# Alquileres (reunión 15/12): factura del locador → contrato de la planilla unificada. Ver alquileres.py
+CON_LIBRO = [m in fuentes.CONTROL_COMPRAS for m in fuentes.MESES_AAAAMM]
+ALQ_DET, ALQ_FACT = [], [0.0] * 12     # [(nombre, contrato, facturado, costo, resultado)], costo facturado total por mes
+ALQ_CONTRATO = [0.0] * 12              # lo que entra por contrato, fuera del libro de compras
+for g_ in ALQ["grupos"]:
+    fac, cos = [0.0] * 12, [0.0] * 12
+    for i, m in enumerate(fuentes.MESES_AAAAMM):
+        for concepto, costo, _p, _c, cu, tot_ in fuentes.DETALLE_COMPRAS.get(m, []):
+            if cu in g_["cuits"] and concepto == "ALQUILERES":
+                fac[i] += tot_
+                cos[i] += costo
+    res_ = alquileres.resolver(g_, fac, cos, CON_LIBRO, MESES, ALQ["con_planilla"])
+    for i, (v, niv, _) in enumerate(res_):
+        if niv == 2 and i < HASTA:
+            ALQ_CONTRATO[i] += v
+    for c_, i, v in g_.get("incluido", []):  # expensas, ABL o AySA que ya vienen en la factura del locador
+        ALQ[c_][i] = round(ALQ[c_][i] - v, 2) or None
+    ALQ_DET.append((" + ".join(g_["nombres"]), g_["contrato"], fac, cos, res_))
+# facturas con cuenta ALQUILERES de un CUIT que no es locador en la planilla: se mantienen y se listan para revisar
+ALQ_OTROS = collections.OrderedDict()
+for i, m in enumerate(fuentes.MESES_AAAAMM):
+    for concepto, costo, prov, _c, cu, tot_ in fuentes.DETALLE_COMPRAS.get(m, []):
+        if concepto == "ALQUILERES" and cu not in fuentes.CUIT_LOCADORES:
+            ALQ_OTROS.setdefault((cu, prov), [[0.0] * 12, [0.0] * 12])
+            ALQ_OTROS[(cu, prov)][0][i] += tot_
+            ALQ_OTROS[(cu, prov)][1][i] += costo
+MUNIM, MUNI_NIV = alquileres.respaldo(MUNIM, ALQ["abl"])
+AGUA_LIBRO = list(COMPRAS_V.get("Agua", [0.0] * 12))
+AGUAM, AGUA_NIV = alquileres.respaldo(AGUA_LIBRO, ALQ["aysa"], CON_LIBRO)
 
 
 def valores_compras(e, hasta=HASTA):
@@ -198,13 +231,14 @@ LINEAS = [
     ("Marquesinas", "Marquesinas (tasa)", "Boletas de Marquesinas (01-Impuestos Mensuales/AAAAMM/TSH), acuerdo 01/12", 1, "", "boleta"),
     ("MUNICIPAL", "Municipalidad (ABL y servicios generales)", TYS.replace("concepto COLEGIO", "conceptos MUNICIPAL ..., IMPUESTO MUNICIPAL, ABL y AGIP INMOBILIARIO Y ABL"), 1, "Línea aparte de S&H, PyP y Marquesinas: tasa por servicios generales / ABL pagada por la farmacia, mes de pago (pedido 03/12). En CABA la boleta de AGIP incluye el inmobiliario", "muni"),
     ("Metrogas", "Metrogas", COMPRAS, 1, "", "gc"),
-    ("Agua", "Agua", COMPRAS, 1, "", "gc"),
+    ("Agua", "Agua", COMPRAS, 1, "Mes sin factura de agua: columna AySA de la planilla de alquileres (amarillo)", "agua"),
     ("Edesur", "Luz (Edesur)", COMPRAS, 1, "", "gc"),
     ("Gastos Bancarios", "Gastos Bancarios", "Extractos del banco pasados por extractico (03-Bancos y Conciliaciones/[BANCO]/extractos_…-depurados.xlsx, imputación 'Comisiones y gastos'): única fuente (03/12)", 1, "Las facturas del banco del libro de compras NO se usan (quedan excluidas en el control 2b)", "banco"),
     ("Intereses de Prestamos", "Intereses de Prestamos", "Cuadro de marcha de préstamos: solo intereses pagados, no la cuota (acuerdo 12/11)", 2, "PROVISORIO: facturas de intereses del libro de compras (Galicia)", "gc"),
     ("Comisiones de tarjetas", "Comisiones de tarjetas", "Reportes de comisiones de tarjetas (skill a desarrollar)", 2, "Pendiente: faltan las claves de las tarjetas (consulta al cliente). En T&S hay un concepto COMIS (09/2026: $5,6 M) a revisar", "gasto"),
     ("Gastos IVA Compras", "Gastos IVA Compras", COMPRAS, 1, "", "gc"),
-    ("ALQUILERES", "Alquileres", COMPRAS, 1, "", "gc"),
+    ("ALQUILERES", "Alquileres", "Factura del locador en las compras del mes (costo sin IVA); sin factura: columna Contrato de 0 - ESTUDIO/Alquileres/ALQUILERES AAAA - UNIFICADO.xlsx (reunión 15/12)", 1, "Detalle por locador y alertas en la hoja 'Alquileres'. El mutuo no se toma", "alq"),
+    ("EXPENSAS", "Expensas", "0 - ESTUDIO/Alquileres/ALQUILERES AAAA - UNIFICADO.xlsx, columna Expensas (reunión 15/12)", 1, "No están en el libro de compras: no se duplican", "exp"),
     ("GASTOS DE COMERCIALIZACION", "Gastos de comercialización", COMPRAS, 1, "", "gc"),
     ("COMISIONES DE MERCADO LIBRE", "Comisiones de Mercado Libre", COMPRAS, 1, "", "gc"),
     ("COMISIONES DE MERCADO ENVIOS", "Comisiones de Mercado Envíos", COMPRAS, 1, "", "gc"),
@@ -342,6 +376,28 @@ for e, n, f, fa, o, t in LINEAS:
         for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]):
             if ORIGEN.get(m, ("",))[0] == "Libro" and vg[i]:
                 pintar_nivel(fila - 1, i, 2)
+    elif t == "alq":
+        sin_libro = [i for i in range(HASTA) if any(x[4][i][1] == 0 for x in ALQ_DET)]
+        vg = [(round(a + b, 2) if CON_LIBRO[i] else None) for i, (a, b) in enumerate(zip(COMPRAS_V.get(e, [0.0] * 12), ALQ_CONTRATO))]
+        n_rev = sum(1 for x in ALQ_DET for i, y in enumerate(x[4]) if i < HASTA and y[2].count("REVISAR"))
+        o2 = (f"Por contrato (amarillo): {', '.join(MESES[i] for i in range(HASTA) if ALQ_CONTRATO[i])}. " if any(ALQ_CONTRATO[:HASTA]) else "") \
+            + (f"Sin libro de compras (rojo): {', '.join(MESES[i] for i in sin_libro)}. " if sin_libro else "") \
+            + (f"{n_rev} alertas para revisar. " if n_rev else "") + ("; ".join(ALQ["avisos"]) + ". " if ALQ["avisos"] else "")
+        rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(vg)], f, fa, o2 + o)
+        for i in range(HASTA):
+            if i in sin_libro:
+                pintar_nivel(fila - 1, i, 0)
+            elif ALQ_CONTRATO[i] or (vg[i] and ORIGEN.get(fuentes.MESES_AAAAMM[i], ("",))[0] == "Libro"):
+                pintar_nivel(fila - 1, i, 2)
+    elif t == "exp":
+        rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(ALQ["expensas"])], f, fa,
+                 o if any(ALQ["expensas"]) else "La planilla de alquileres no trae expensas de esta sociedad")
+    elif t == "agua":
+        vg = [(v if i < HASTA else None) for i, v in enumerate(AGUAM)]
+        rr_linea(n, vg, f, fa, o)
+        for i in range(HASTA):
+            if AGUA_NIV[i] == 2 or (vg[i] and ORIGEN.get(fuentes.MESES_AAAAMM[i], ("",))[0] == "Libro"):
+                pintar_nivel(fila - 1, i, 2)
     elif t == "boleta":
         bol = BOL_PUB if e == "Publicidad" else BOL_MARQ
         # respaldo de los meses sin boleta: la tasa del papel de liquidaciones (hoja EERR)
@@ -386,7 +442,10 @@ for e, n, f, fa, o, t in LINEAS:
         o2 = o + (". Sin pagos en T&S en el ejercicio: " + ", ".join(falta) if falta else "")
         rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(SINDM)], f, fa, o2)
     elif t == "muni":
-        rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(MUNIM)], f, fa, o)
+        rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(MUNIM)], f, fa, o + ". Mes sin pago en T&S: columna ABL/Muni de la planilla de alquileres (amarillo)")
+        for i in range(HASTA):
+            if MUNI_NIV[i] == 2:
+                pintar_nivel(fila - 1, i, 2)
     elif t == "banco":
         # rojo = mes liquidado al que le falta el extracto depurado de algún banco de la sociedad
         falta_b = {i: [b for b, ms in sorted(GB_CUBRE.items()) if fuentes.MESES_AAAAMM[i] not in ms] for i in range(HASTA)}
@@ -419,7 +478,7 @@ rr.freeze_panes = "B6"
 
 # Sin dato = ROJO (03/12/2026): toda celda vacía o en 0 de un mes ya liquidado (con ventas) se pinta en rojo para
 # revisarla, en cualquier línea. Quedan afuera los totales, la amortización (sale del Anexo 1) y Otros ingresos (ajuste manual).
-_SIN_ROJO = {"Total ventas", "Total gastos", "Amortización bienes de uso", "Otros ingresos"} | ({"Rendimiento FCI"} if FCIB_ARCH else set())
+_SIN_ROJO = {"Total ventas", "Total gastos", "Amortización bienes de uso", "Otros ingresos"} | (set() if any(ALQ["expensas"]) else {"Expensas"}) | ({"Rendimiento FCI"} if FCIB_ARCH else set())
 VACIAS_ROJO = 0
 for _n, _f in RRF.items():
     if _n in _SIN_ROJO:
@@ -466,7 +525,13 @@ for e, n, f, fa, o, t in LINEAS:
         elif t == "sind":
             v = fuentes.VINCULO.get(("SIND", i))
         elif t == "muni":
-            v = fuentes.VINCULO.get(("MUNI", i))
+            v = ALQ["vinc"].get(("abl", i)) if MUNI_NIV[i] == 2 else fuentes.VINCULO.get(("MUNI", i))
+        elif t == "alq":
+            v = ALQ["vinc"].get(("contrato", i)) if ALQ_CONTRATO[i] else fuentes.VINCULO.get(("COMPRAS", i))
+        elif t == "exp":
+            v = ALQ["vinc"].get(("expensas", i))
+        elif t == "agua":
+            v = ALQ["vinc"].get(("aysa", i)) if AGUA_NIV[i] == 2 else fuentes.VINCULO.get(("COMPRAS", i))
         elif t == "banco":
             v = fuentes.VINCULO.get(("BANCO", i))
         else:
@@ -788,6 +853,7 @@ MAPA = {
     "Comisiones de Mercado Envíos": ("Comisiones de tarjetas", "¿Movilidad o comisiones?"),
     "Gastos IVA Compras": "Servicios varios",
     "Alquileres": "Alquileres y Expensas",
+    "Expensas": "Alquileres y Expensas",
     "Gastos de comercialización": "Servicios varios",
     "Gastos de mantenimiento": "Gastos de mantenimiento",
     "Gastos de mantenimiento bienes de uso": "Gastos de mantenimiento",
@@ -815,7 +881,7 @@ encabezado(cl, 5, ["Línea del Resumen de Resultados", "Cuenta del Anexo 2", "To
                    "Cuenta del Anexo 2", f"Adm. {A_ANT}", f"Comerc. {A_ANT}", f"Financ. {A_ANT}", f"Total {A_ANT}", "% Adm.", "% Com.", "% Fin."])
 r = 6
 for e, n, f, fa, o, t in LINEAS:
-    if t not in ("gasto", "gc", "matr", "sind", "muni", "banco", "planes", "amort", "boleta"):
+    if t not in ("alq", "exp", "agua", "gasto", "gc", "matr", "sind", "muni", "banco", "planes", "amort", "boleta"):
         continue
     m = MAPA.get(n, "")
     obs = ""
@@ -1155,7 +1221,7 @@ ci["A1"].font = NOTA
 encabezado(ci, 3, ["Proveedor", "Cuenta del Maestro", "Línea del Balance"] + MESES + ["Total"])
 _acc = collections.OrderedDict()
 for i, m in enumerate(fuentes.MESES_AAAAMM):
-    for concepto, costo, prov, cuenta in fuentes.DETALLE_COMPRAS.get(m, []):
+    for concepto, costo, prov, cuenta, *_ in fuentes.DETALLE_COMPRAS.get(m, []):
         _acc.setdefault((prov, str(cuenta or ""), concepto), [0.0] * 12)[i] += costo
 _r = 4
 for (prov, cuenta, concepto), vs in sorted(_acc.items(), key=lambda x: -abs(sum(x[1]))):
@@ -1167,6 +1233,41 @@ for (prov, cuenta, concepto), vs in sorted(_acc.items(), key=lambda x: -abs(sum(
     _r += 1
 for col, w in zip("ABC", (40, 30, 30)):
     ci.column_dimensions[col].width = w
+
+# Alquileres por locador: contrato, facturado y qué se tomó (reunión 15/12)
+al = hoja("Alquileres", "ALQUILERES POR LOCADOR — contrato, facturado y qué se tomó", [46, 12, 18, 18, 18, 14, 80])
+al["A3"] = ("El contrato se compara con el TOTAL de la factura (con IVA); al Balance va el costo sin IVA. Sin factura: contrato (amarillo). "
+            "Las filas REVISAR son para controlar a mano con la planilla de alquileres.")
+al["A3"].font = NOTA
+encabezado(al, 5, ["Local — locador", "Mes", "Contrato", "Facturado (total)", "Al Balance", "Origen", "Observación"])
+_r = 6
+for nom, con_, fac_, cos_, res_ in ALQ_DET:
+    for i in range(HASTA):
+        v, niv, nota = res_[i]
+        if niv is None and not nota:
+            continue
+        for j, x in enumerate([nom, MESES[i], con_[i] or None, fac_[i] or None, v, {1: "Factura", 2: "Contrato", 0: "Sin libro"}.get(niv, "—"), nota]):
+            c = al.cell(_r, 1 + j, x)
+            c.border = CAJA
+            if j in (2, 3, 4):
+                num(c)
+        if niv in (0, 2):
+            al.cell(_r, 5).fill = COLOR_AUTO if niv == 2 else COLOR_FALTA
+        _r += 1
+if ALQ_OTROS:
+    _r += 1
+    al.cell(_r, 1, "Facturas con cuenta ALQUILERES de quien no figura como locador en la planilla (están en el Balance): REVISAR").font = B
+    _r += 1
+    for (cu, prov), (tt, cc) in ALQ_OTROS.items():
+        for i in range(HASTA):
+            if tt[i] or cc[i]:
+                for j, x in enumerate([f"{prov} ({cu})", MESES[i], None, tt[i], cc[i], "Factura", "REVISAR: no está en la planilla de alquileres"]):
+                    c = al.cell(_r, 1 + j, x)
+                    c.border = CAJA
+                    if j in (3, 4):
+                        num(c)
+                _r += 1
+al.freeze_panes = "C6"
 
 su = wb.create_sheet("Sueldos")
 su["A1"] = "Respaldo: F.931 por mes (02-Sueldos y F.931/AAAA). Contribuciones antes de retenciones (Subtotal), acuerdo 01/12."
@@ -1229,8 +1330,8 @@ r += 1
 encabezado(og, r, ["Mes", "Archivo", "", "Total hoja (no grav. + exento + neto)", "CMV + gastos de compras en el Balance",
                    "Excluidos (bienes de uso / bloqueados / facturas del banco)", "Diferencia → Resultado"])
 r += 1
-filas_compras = [RRF[n] for e, n, f, fa, o, t in LINEAS if t in ("gc", "compra")]
-lineas_compras = {e for e, n, f, fa, o, t in LINEAS if t in ("gc", "compra")}
+filas_compras = [RRF[n] for e, n, f, fa, o, t in LINEAS if t in ("gc", "compra", "alq", "agua")]
+lineas_compras = {e for e, n, f, fa, o, t in LINEAS if t in ("gc", "compra", "alq", "agua")}
 OG_CTRL_INI = r
 for i, m in enumerate(fuentes.MESES_AAAAMM):
     if i >= HASTA or m not in fuentes.CONTROL_COMPRAS:
@@ -1244,7 +1345,8 @@ for i, m in enumerate(fuentes.MESES_AAAAMM):
     og.cell(r, 1, MESES[i])
     og.cell(r, 2, arch)
     num(og.cell(r, 4, round(tot, 2)))
-    num(og.cell(r, 5, "=" + "+".join(f"'Resumen Resultados'!{col}{x}" for x in filas_compras)))
+    num(og.cell(r, 5, "=" + "+".join(f"'Resumen Resultados'!{col}{x}" for x in filas_compras)
+               + (f"-{round(fuera_, 2)}" if (fuera_ := ALQ_CONTRATO[i] + (AGUAM[i] if AGUA_NIV[i] == 2 else 0.0)) else "")))  # menos lo que vino de la planilla de alquileres
     num(og.cell(r, 6, round(excl, 2)))
     og.cell(r, 7, f'=IF(ABS(D{r}-E{r}-F{r})<1,"OK","REVISAR: "&TEXT(D{r}-E{r}-F{r},"#,##0.00"))')
     if sin_linea:
@@ -1350,6 +1452,8 @@ CONTROLES = [
      '=IF(C{r}="SI","OK","PENDIENTE")', "Hoy usa la escala del balance 2025."),
     ("Reexpresión en moneda constante (RT 6 / RECPAM)", "Sin implementar",
      '="PENDIENTE"', "El prototipo está en valores nominales. Definir método con el socio a cargo."),
+    ("Alquileres: meses en que la factura y el contrato no coinciden", '=COUNTIF(Alquileres!G6:G2000,"*REVISAR*")',
+     '=IF(C{r}=0,"OK","REVISAR")', "Ver la hoja 'Alquileres' y controlar con la planilla de alquileres."),
 ]
 for i, (t, v, res, que) in enumerate(CONTROLES):
     r = 6 + i
@@ -1404,6 +1508,7 @@ INDICE = [
     ("Controles", "Semáforo de cierre del balance", "Fórmulas sobre todo el libro"),
     ("C. RESPALDOS", "", ""),
     ("Compras imputadas", "Compras por proveedor y mes", "Papel mensual / libro del Portal IVA × Maestro"),
+    ("Alquileres", "Contrato, facturado y qué se tomó, por locador y mes, con alertas", "Compras del mes y 0 - ESTUDIO/Alquileres"),
     ("Sueldos", "F.931 por mes", "PDF del F.931 (02-Sueldos y F.931)"),
 ]
 for i, (h, q, d) in enumerate(INDICE):
@@ -1432,7 +1537,7 @@ ix.cell(r + 8, 1, "Sin color = fórmula o dato copiado")
 # orden de hojas
 orden = ["Índice", "Controles", "Situación Patrimonial", "Estado de Resultados", "Evolución PN", "Flujo de Efectivo",
          "Nota 2", "Anexo 1", "Anexo 2", "Anexo 3", "Resumen Resultados", "Resumen Patrimonial", "Clasificación gastos",
-         "Origen por mes", "Ajustes", "Ganancias", "Compras imputadas", "Sueldos"]
+         "Origen por mes", "Ajustes", "Ganancias", "Compras imputadas", "Alquileres", "Sueldos"]
 wb._sheets = [wb[n] for n in orden]
 for n in orden[2:10]:
     wb[n].sheet_properties.tabColor = "1F3864"
