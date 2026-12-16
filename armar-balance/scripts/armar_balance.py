@@ -141,6 +141,13 @@ def obs_origen(nombre_liq):
             + (f"Sin dato en ningún papel (rojo): {', '.join(f_)}. " if f_ else ""))
 
 
+SIN_FALTA = set()   # (fila, mes) que va vacío a propósito: no se pinta en rojo
+
+
+def _sin_boleta(concepto, i):
+    return concepto == "Publicidad" and BOL["trimestral"] and int(fuentes.MESES_AAAAMM[i][4:]) % 3 != 0
+
+
 def pintar_nivel(fila_rr, i, nivel):
     """Regla de colores (03/12/2026), igual para toda línea: fuente principal sin color, primer respaldo AMARILLO,
     segundo respaldo NARANJA, sin dato en ninguna fuente ROJO."""
@@ -162,12 +169,20 @@ GBM, GB_CUBRE, GB_POR, GB_NOTAS = fuentes.gastos_bancarios()
 # Rendimiento FCI (03/12/2026): sale SOLO del Cuadro FCI banco (resumenes de inversiones de Galicia y custodia de BBVA).
 FCIB_REND, FCIB_ARCH, FCIB_VINC, FCIB_SALDOS = fuentes.fci_banco()
 SIND = fuentes.sindicatos_tys()
-BOL_PUB, BOL_MARQ, BOL_NOTAS, BOL_AVISOS = fuentes.boletas_tsh()
+BOL = fuentes.boletas_tasas(HASTA)  # Seguridad e Higiene, PyP y Marquesinas: boletas en PDF (reunión 15/12/2026)
 PAPEL_PYP = fuentes.papel_pyp()
 # control de lo que el Balance copia del EERR contra el papel de liquidaciones (concepto del Balance -> etiqueta del papel)
 CTRL_PAPEL = {"Ventas exentas y no gravadas": "Ventas exentas", "Ventas gravadas": "Ventas gravadas", "IIBB": "IIBB",
               "IVA Prorrateo": "IVA Prorrateo", "Seguridad e Higiene": "Seguridad e Higiene"}
 PAPEL_EERR = fuentes.papel_eerr(CTRL_PAPEL)
+# boleta más de 5 veces el papel: casi seguro una DDJJ municipal mal cargada (corrimiento de decimales); no se toma sin revisar
+BOL_DUDOSA = {}
+for _i, _v in enumerate((PAPEL_EERR or {}).get("Seguridad e Higiene") or []):
+    if BOL["seh"][_i] and isinstance(_v, (int, float)) and _v > 0 and BOL["seh"][_i] > 5 * _v:
+        BOL_DUDOSA[_i] = BOL["seh"][_i]
+        BOL["avisos"].append(f"{fuentes.MESES_AAAAMM[_i]}: la boleta de Seguridad e Higiene ({BOL['seh'][_i]:,.2f}) es más de 5 veces el papel "
+                             f"({_v:,.2f}): no se tomó, revisar la DDJJ municipal")
+        BOL["seh"][_i] = None
 PLAN_PEND, PLAN_DET, PLAN_INT = fuentes.planes()
 F931_CARGADOS = []
 F931_ULT = next(((m, x) for m in reversed(fuentes.MESES_AAAAMM) for x in [fuentes.f931(m)] if x), (None, None))
@@ -231,7 +246,7 @@ LINEAS = [
     ("SINDICATOS", "Sindicatos y obras sociales (FATFA, OSPF, ADEF)", TYS.replace("concepto COLEGIO", "conceptos FATFA, OSPF y ADEF"), 1, "Línea aparte de sueldos (F.931) y compras: boletas de FATFA, OSPF y ADEF pagadas por la farmacia (pedido 01/12)", "sind"),
     ("Matricula Colegio Farmaceuticos", "Matricula Colegio Farmaceuticos", TYS, 1, "Acuerdo 12/11: no sale del libro de compras", "matr"),
     ("CAMARA", "Cámara de Farmacias (cuota)", COMPRAS, 1, "Factura de la Cámara de Farmacias; antes el Maestro la imputaba a Matrícula", "gc"),
-    ("Seguridad e Higiene", "Seguridad e Higiene", PAPEL, 1, "", "gasto"),
+    ("Seguridad e Higiene", "Seguridad e Higiene", "Boletas municipales de Seguridad e Higiene (01-Impuestos Mensuales/AAAAMM/TSH), reunión 15/12; meses sin boleta: papel de liquidaciones", 1, "Detalle por boleta en la hoja 'Tasas municipales'", "boleta"),
     ("Publicidad", "Publicidad y Propaganda (tasa)", "Boletas de Publicidad y Propaganda (01-Impuestos Mensuales/AAAAMM/TSH), acuerdo 01/12; meses sin boleta: papel de liquidaciones (PyP)", 1, "", "boleta"),
     ("Marquesinas", "Marquesinas (tasa)", "Boletas de Marquesinas (01-Impuestos Mensuales/AAAAMM/TSH), acuerdo 01/12", 1, "", "boleta"),
     ("MUNICIPAL", "Municipalidad (ABL y servicios generales)", TYS.replace("concepto COLEGIO", "conceptos MUNICIPAL ..., IMPUESTO MUNICIPAL, ABL y AGIP INMOBILIARIO Y ABL"), 1, "Línea aparte de S&H, PyP y Marquesinas: tasa por servicios generales / ABL pagada por la farmacia, mes de pago (pedido 03/12). En CABA la boleta de AGIP incluye el inmobiliario", "muni"),
@@ -275,9 +290,9 @@ LINEAS = [
 rr = hoja("Resumen Resultados", "RESUMEN DE RESULTADOS — mensual (hoja de trabajo)",
           [40] + [14] * 12 + [14, 16, 60, 6, 40])
 rr["A4"] = ("Colores, igual en toda línea: sin color = fuente principal; AMARILLO = primer respaldo; NARANJA = segundo respaldo; "
-            "ROJO = el mes está liquidado y no hay dato (celda vacía o en 0, en cualquier línea). Ventas, IIBB, prorrateo y S&H: papel de liquidaciones del "
+            "ROJO = el mes está liquidado y no hay dato (celda vacía o en 0, en cualquier línea). Ventas, IIBB y prorrateo: papel de liquidaciones del "
             "equipo → AUTOMATICO → papel de trabajo mensual. CMV y gastos de compras: papel de trabajo mensual → libro del Portal IVA con el "
-            "Maestro. Publicidad y Marquesinas: boleta → papel de liquidaciones → AUTOMATICO / papel de trabajo. Sueldos (F.931), "
+            "Maestro. Seguridad e Higiene, Publicidad y Marquesinas: boleta → papel de liquidaciones → AUTOMATICO / papel de trabajo. Sueldos (F.931), "
             "sindicatos y matrícula (T&S) tienen una sola fuente. No se lee el EERR. Columna 'Ajustes' = hoja Ajustes.")
 rr["A4"].font = NOTA
 encabezado(rr, 5, ["Concepto"] + MESES + ["Ajustes", "Total ejercicio", "Fuente", "Fase", "Observaciones"])
@@ -414,40 +429,34 @@ for e, n, f, fa, o, t in LINEAS:
             if AGUA_NIV[i] == 2 or (vg[i] and ORIGEN.get(fuentes.MESES_AAAAMM[i], ("",))[0] == "Libro"):
                 pintar_nivel(fila - 1, i, 2)
     elif t == "boleta":
-        bol = BOL_PUB if e == "Publicidad" else BOL_MARQ
+        bol = BOL[{"Seguridad e Higiene": "seh", "Publicidad": "pub"}.get(e, "marq")]
         # respaldo de los meses sin boleta: la tasa del papel de liquidaciones (hoja EERR)
-        pp = PAPEL_PYP[e] if PAPEL_PYP else [None] * 12
-        vals = meses_eerr(e) if e in LIQ else [None] * 12
-        de_papel = []
-        for i in range(12):
-            if i >= HASTA:
-                continue
-            if bol[i] is not None:
-                vals[i] = round(bol[i], 2)
-            elif pp[i] not in (None, 0):
-                vals[i] = round(pp[i], 2)
-                de_papel.append(MESES[i])
-        con_bol = [MESES[i] for i in range(HASTA) if bol[i] is not None]
-        o2 = (f"Boletas: {', '.join(con_bol)}. " if con_bol else "Sin boletas en la unidad. ")
-        o2 += (f"Del papel de liquidaciones (sin boleta): {', '.join(de_papel)}. " if de_papel else "")
-        if not PAPEL_PYP:
-            o2 += "Sin papel de liquidaciones: los meses sin boleta quedan en 0. "
-        if BOL_AVISOS and e == "Publicidad":
-            o2 += "Boletas sin importe legible (ver 'Origen por mes'): " + str(len(BOL_AVISOS)) + ". "
-        rr_linea(n, vals, f, fa, o2 + o)
-        # boleta (sin color) → papel de liquidaciones (amarillo) → AUTOMATICO / papel de trabajo (naranja) → rojo
+        pp = (PAPEL_PYP or {}).get(e) or [None] * 12
         org = fuentes.LIQ_ORIGEN.get(e, [("", None)] * 12)
-        recurrente = bool(con_bol) or any(x not in (None, 0) for x in pp[:HASTA])
+        liq = meses_eerr(e) if e in LIQ else [None] * 12
+        vals, niv = [None] * 12, [None] * 12
         for i in range(HASTA):
             if bol[i] is not None:
-                continue
-            if vals[i] in (None, 0):
-                if recurrente and _mes_con_ventas(i):
-                    pintar_nivel(fila - 1, i, 0)
-            elif i in [MESES.index(x) for x in de_papel] or org[i][0] == "":
-                pintar_nivel(fila - 1, i, 2)
-            else:
-                pintar_nivel(fila - 1, i, 3)
+                vals[i] = round(bol[i], 2)
+            elif _sin_boleta(e, i):      # publicidad trimestral: los otros meses no llevan boleta aunque el papel la ponga ahí
+                SIN_FALTA.add((fila, i))
+            elif pp[i] not in (None, 0):
+                vals[i], niv[i] = round(pp[i], 2), 2
+            elif liq[i] not in (None, 0):
+                vals[i], niv[i] = liq[i], 2 if org[i][0] == "" else 3
+        cubre = [MESES[i] for i in range(HASTA) if bol[i] is not None]
+        recurrente = any(v not in (None, 0) for v in vals)
+        for i in range(HASTA):
+            if vals[i] is None and recurrente and _mes_con_ventas(i) and (fila, i) not in SIN_FALTA:
+                niv[i] = 0
+        o2 = (f"Boletas: {len(cubre)} de {HASTA} meses. " if cubre else "Sin boletas en la unidad. ")
+        for k, rot in ((2, "Sin boleta, del papel de liquidaciones (amarillo)"), (3, "Sin boleta, del AUTOMATICO o papel de trabajo (naranja)")):
+            ms = [MESES[i] for i in range(HASTA) if niv[i] == k]
+            o2 += f"{rot}: {', '.join(ms)}. " if ms else ""
+        rr_linea(n, vals, f, fa, o2 + ("Trimestral. " if e == "Publicidad" and BOL["trimestral"] else "") + o)
+        for i in range(HASTA):
+            if niv[i] is not None:
+                pintar_nivel(fila - 1, i, niv[i])
     elif t == "planes":
         rr_linea(n, PLAN_INT, f, fa, o)
     elif t == "matr":
@@ -515,7 +524,7 @@ for _n, _f in RRF.items():
         continue
     for i in range(HASTA):
         c = rr.cell(_f, 2 + i)
-        if isinstance(c.value, str) or not _mes_con_ventas(i):
+        if isinstance(c.value, str) or not _mes_con_ventas(i) or (_f, i) in SIN_FALTA:
             continue
         if (c.value is None or abs(c.value) < 0.005) and not c.fill.fill_type:
             c.fill = COLOR_FALTA
@@ -549,7 +558,7 @@ for e, n, f, fa, o, t in LINEAS:
             x = fuentes.f931(fuentes.MESES_AAAAMM[i])
             v = (os.path.join(fuentes.SUELDOS_DIR, fuentes.MESES_AAAAMM[i][:4], x["archivo"]), None) if x else None
         elif t == "boleta":
-            v = fuentes.VINCULO.get(("PUB" if e == "Publicidad" else "MARQ", i)) or fuentes.VINCULO.get((e, i))
+            v = fuentes.VINCULO.get(({"Seguridad e Higiene": "SEH", "Publicidad": "PUB"}.get(e, "MARQ"), i)) or fuentes.VINCULO.get((e, i))
         elif t == "matr":
             v = fuentes.VINCULO.get(("MATR", i))
         elif t == "sind":
@@ -611,6 +620,10 @@ I2 = r2((iva_s if iva_s > 0 else 0) if iva_s is not None else None)
 D4 = r2((-ib if ib < 0 else 0) if ib is not None else None)
 I1 = r2((ib if ib > 0 else 0) if ib is not None else None)
 I4 = r2((sh or 0) + (pyp or 0)) if PS else None
+I4_F, I4_C = PAPEL_M + ", bloques TSH y PyP", CORTE_P
+if HASTA and BOL["seh"][HASTA - 1] is not None:   # con la boleta del último mes: lo devengado que vence después
+    I4_C = d_(fuentes.MESES_AAAAMM[HASTA - 1])
+    I4, I4_F = BOL["a_pagar"](I4_C.strftime("%Y%m%d")), "Boletas municipales devengadas hasta el corte y con vencimiento posterior (hoja 'Tasas municipales')"
 hj = PS["hoja"] if PS else ""
 
 _n = lambda t: fuentes._sin_tildes(t).lower()
@@ -711,8 +724,8 @@ PAT = [
         ("i.1", "IIBB a pagar", ant("i.1"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, I1, CORTE_P, f"hoja {hj}, fila {ib_f}" if PS else "", ""),
         ("i.2", "IVA a pagar", ant("i.2"), PAPEL_M + ", fila 'SALDO DE IVA + A PAGAR / - A FAVOR'", 1, I2, CORTE_P, f"hoja {hj}, fila {iva_f}" if PS else "", ""),
         ("i.3", "Provisión Impuesto a las Ganancias", ant("i.3"), "Hoja Ganancias: impuesto determinado (fórmula)", 2, None, None, "", ""),
-        ("i.4", "Tasas municipales a pagar (Seguridad e Higiene + PyP del último mes)", ant("i.4"), PAPEL_M + ", bloques TSH y PyP", 1, I4, CORTE_P,
-         f"hoja {hj}: fila {sh_f} (S&H {sh or 0:,.2f}) + fila {pyp_f} (PyP {pyp or 0:,.2f})" if PS else "", ""),
+        ("i.4", "Tasas municipales a pagar (Seguridad e Higiene + PyP del último mes)", ant("i.4"), I4_F, 1, I4, I4_C,
+         "Seguridad e Higiene, publicidad y marquesinas" if I4_F.startswith("Boletas") else f"hoja {hj}: fila {sh_f} (S&H {sh or 0:,.2f}) + fila {pyp_f} (PyP {pyp or 0:,.2f})" if PS else "", ""),
     ]),
     ("j", "Deudas Financieras", [(f"j.{k}", cta, v25, EXTR, 1, None, None, "", obs) for k, (cta, v25, obs) in enumerate(deudas_b, 1)] + [
         (f"j.{len(deudas_b) + 1}", "Préstamos bancarios (capital, sin intereses no devengados)", ant("j.prestamos"),
@@ -1448,7 +1461,7 @@ og.cell(r, 1, "Si da REVISAR: hay compras de la hoja que no llegaron al Balance 
 r += 2
 
 # Control de lo copiado del EERR contra el papel de liquidaciones del equipo (criterio 02/12: todo sale del papel final)
-og.cell(r, 1, "2c. Control contra el papel de liquidaciones: ventas, IIBB, IVA prorrateo y Seguridad e Higiene").font = B
+og.cell(r, 1, "2c. Control contra el papel de liquidaciones: ventas, IIBB e IVA prorrateo (las tasas, en la hoja 'Tasas municipales')").font = B
 r += 1
 OG_PAP_INI, OG_PAP_FIN = r, r - 1
 if PAPEL_EERR:
@@ -1462,7 +1475,7 @@ if PAPEL_EERR:
         vx, vg = PAPEL_EERR["Ventas exentas y no gravadas"][i], PAPEL_EERR["Ventas gravadas"][i]
         if not ((vx or 0) + (vg or 0)):
             continue
-        for e in CTRL_PAPEL:
+        for e in (x for x in CTRL_PAPEL if x != "Seguridad e Higiene"):
             n_rr = next(n for ee, n, *_ in LINEAS if ee == e)
             vp = PAPEL_EERR[e][i]
             og.cell(r, 1, MESES[i])
@@ -1483,11 +1496,8 @@ og.cell(r, 1, "3. Otras fuentes").font = B
 r += 1
 og.cell(r, 1, "Matrícula Colegio (T&S): " + "; ".join(MATR_NOTAS))
 r += 1
-og.cell(r, 1, "Boletas de Publicidad y Propaganda y Marquesinas: " + ("; ".join(BOL_NOTAS) if BOL_NOTAS else "ninguna en la unidad"))
+og.cell(r, 1, f"Tasas municipales: {len(fuentes.BOLETAS)} renglones de boletas, detalle en la hoja 'Tasas municipales'")
 r += 1
-if BOL_AVISOS:
-    og.cell(r, 1, "Boletas que no se pudieron leer (cargar el importe a mano o volver a bajarlas con recibo-pyp-quilmes): " + "; ".join(BOL_AVISOS))
-    r += 1
 og.cell(r, 1, "Sindicatos y obras sociales (T&S): " + ("; ".join(SIND_NOTAS) or "sin pagos de FATFA, OSPF ni ADEF"))
 r += 1
 og.cell(r, 1, "Gastos bancarios (extractos depurados con extractico, 'Comisiones y gastos'): "
@@ -1506,6 +1516,47 @@ import ajuste_inflacion
 AXI = ajuste_inflacion.agregar(globals(), fuentes.CONFIG_DIR)
 
 # ============================================================ Controles
+# ============================================================ Tasas municipales: una fila por mes y tasa, boleta contra papel
+tm = hoja("Tasas municipales", "TASAS MUNICIPALES — boleta de cada mes contra el papel de liquidaciones", [12, 28, 18, 18, 18, 16, 90])
+tm["A4"] = ("Al resultado va la BOLETA (con recargos); el papel solo cubre los meses sin boleta. El mes es el período que imprime la boleta, no la carpeta. "
+            "En Florencio Varela la boleta trae todo junto y la cuota lleva el número del mes en que vence (cuota 11 = octubre).")
+tm["A4"].font = NOTA
+encabezado(tm, 5, ["Mes", "Tasa", "Boleta", "Papel de liquidaciones", "Diferencia", "Resultado", "Boletas"])
+_r = 6
+TASAS_FALTAN = []
+for _e, _k, _n in (("Seguridad e Higiene", "seh", "Seguridad e Higiene"), ("Publicidad", "pub", "Publicidad y Propaganda"), ("Marquesinas", "marq", "Marquesinas")):
+    _pap = (PAPEL_EERR or {}).get(_e) if _k == "seh" else (PAPEL_PYP or {}).get(_e)
+    _pap = [(v if isinstance(v, (int, float)) and v else None) for v in (_pap or [None] * 12)]
+    if not any(BOL[_k]) and not any(_pap[:HASTA]):
+        continue
+    for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]):
+        det = [x for x in fuentes.BOLETAS if x["tipo"] == _k and x["periodo"] == m]
+        b_, p_ = BOL[_k][i], _pap[i]
+        if b_ is None and _sin_boleta(_e, i):
+            continue
+        dud = _k == "seh" and i in BOL_DUDOSA
+        b_ = BOL_DUDOSA[i] if dud else b_
+        res = ("BOLETA DUDOSA" if dud else "FALTA BOLETA" if b_ is None else "SIN PAPEL" if p_ is None else "OK" if abs(b_ - p_) < 1 else "DISTINTO")
+        if b_ is None:
+            TASAS_FALTAN.append(f"{_n} {MESES[i]}")
+        for j, v in enumerate([MESES[i], _n, b_, p_, (f"=C{_r}-D{_r}" if b_ is not None and p_ is not None else None), res,
+                               "; ".join(f"{x['archivo']}: {x['importe']:,.2f}" + (f" (recargo {x['recargo']:,.2f})" if x["recargo"] else "")
+                                         + (f", vto. {x['vto'][6:]}/{x['vto'][4:6]}/{x['vto'][:4]}" if x["vto"] else "") + (", escaneada" if x["ocr"] else "") for x in det)], 1):
+            c = tm.cell(_r, j, v)
+            c.border = CAJA
+            if j in (3, 4, 5):
+                num(c)
+        tm.cell(_r, 6).fill = {"FALTA BOLETA": COLOR_AUTO if p_ is not None else COLOR_FALTA, "DISTINTO": COLOR_TRAB, "BOLETA DUDOSA": COLOR_FALTA}.get(res, PatternFill())
+        if det:
+            c = tm.cell(_r, 3)
+            c.hyperlink, c.font = _vinc(det[0]["ruta"]), FONT_VINC
+        _r += 1
+_r += 1
+for x in BOL["avisos"] + [f"{y['archivo']}: {y['importe']:,.2f} reemplazada por una boleta del mismo período con vencimiento posterior" for y in BOL["reemplazadas"]]:
+    tm.cell(_r, 1, "Aviso: " + x)
+    _r += 1
+tm.freeze_panes = "A6"
+
 ct = hoja("Controles", "CONTROLES DEL BALANCE", [6, 70, 20, 14, 60])
 encabezado(ct, 5, ["Nº", "Control", "Valor", "Resultado", "Qué hacer"])
 RR_V = RRF["Ventas exentas y no gravadas"]
@@ -1538,13 +1589,17 @@ CONTROLES = [
     ("Compras: hoja 'Compras portal iva' = CMV + gastos de compras (meses con REVISAR)",
      (f"=COUNTIF('Origen por mes'!G{OG_CTRL_INI}:G{OG_CTRL_FIN},\"REVISAR*\")" if OG_CTRL_FIN >= OG_CTRL_INI else "Sin meses con papel"),
      '=IF(OR(C{r}=0,C{r}="Sin meses con papel"),"OK","REVISAR")', "Ver 'Origen por mes', punto 2b: compras que no llegaron a ninguna línea del Balance."),
-    ("Ventas, IIBB, IVA prorrateo y S&H = papel de liquidaciones (meses con diferencia)",
+    ("Ventas, IIBB e IVA prorrateo = papel de liquidaciones (meses con diferencia)",
      (f"=COUNTIF('Origen por mes'!G{OG_PAP_INI}:G{OG_PAP_FIN},\"REVISAR\")" if (PAPEL_EERR and OG_PAP_FIN >= OG_PAP_INI) else "Sin papel"),
      '=IF(OR(C{r}=0,C{r}="Sin papel"),"OK","REVISAR")', "Ver 'Origen por mes', punto 2c: el EERR 2026 tiene un valor distinto del papel del equipo."),
     ("Escala de Ganancias actualizada para el ejercicio", "=Ganancias!B19",
      '=IF(C{r}="SI","OK","PENDIENTE")', "Hoy usa la escala del balance 2025."),
     ("Alquileres: meses en que la factura y el contrato no coinciden", '=COUNTIF(Alquileres!G6:G2000,"*REVISAR*")',
      '=IF(C{r}=0,"OK","REVISAR")', "Ver la hoja 'Alquileres' y controlar con la planilla de alquileres."),
+    ("Tasas municipales: boletas que faltan en la unidad", '=COUNTIF(\'Tasas municipales\'!F6:F60,"FALTA BOLETA")',
+     '=IF(C{r}=0,"OK","PENDIENTE")', "Bajar las boletas a la carpeta TSH del mes. Ver 'Tasas municipales'."),
+    ("Tasas municipales: boleta distinta del papel de liquidaciones", '=COUNTIF(\'Tasas municipales\'!F6:F60,"DISTINTO")+COUNTIF(\'Tasas municipales\'!F6:F60,"BOLETA DUDOSA")',
+     '=IF(C{r}=0,"OK","REVISAR")', "El Balance usa la boleta; corregir el papel o revisar si hubo rectificativa."),
 ] + PRES_CTRL + AXI["controles"]
 for i, (t, v, res, que) in enumerate(CONTROLES):
     r = 6 + i
@@ -1600,6 +1655,7 @@ INDICE = [
     ("Controles", "Semáforo de cierre del balance", "Fórmulas sobre todo el libro"),
     ("C. RESPALDOS", "", ""),
     ("Compras imputadas", "Compras por proveedor y mes", "Papel mensual / libro del Portal IVA × Maestro"),
+    ("Tasas municipales", "Boleta de cada mes contra el papel: Seguridad e Higiene, publicidad y marquesinas", "01-Impuestos Mensuales/AAAAMM/TSH"),
     ("Alquileres", "Contrato, facturado y qué se tomó, por locador y mes, con alertas", "Compras del mes y 0 - ESTUDIO/Alquileres"),
     *([("Préstamos", "Capital al cierre y cuotas pagadas, con el interés separado", "Pantalla del préstamo y extractos del banco")] if PRES_HOJAS else []),
     ("Sueldos", "F.931 por mes", "PDF del F.931 (02-Sueldos y F.931)"),
@@ -1630,7 +1686,7 @@ ix.cell(r + 8, 1, "Sin color = fórmula o dato copiado")
 # orden de hojas
 orden = ["Índice", "Controles", "Situación Patrimonial", "Estado de Resultados", "Evolución PN", "Flujo de Efectivo",
          "Nota 2", "Anexo 1", "Anexo 2", "Anexo 3", "Resumen Resultados", "Resumen Patrimonial", "Clasificación gastos",
-         "Origen por mes", "Ajustes", "Ganancias", *AXI["hojas"], "Compras imputadas", "Alquileres", *PRES_HOJAS, "Sueldos"]
+         "Origen por mes", "Ajustes", "Ganancias", *AXI["hojas"], "Compras imputadas", "Alquileres", "Tasas municipales", *PRES_HOJAS, "Sueldos"]
 wb._sheets = [wb[n] for n in orden]
 for n in orden[2:10]:
     wb[n].sheet_properties.tabColor = "1F3864"
