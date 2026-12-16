@@ -8,6 +8,8 @@ Libro de Balance (EECC) prototipo por sociedad: Situación Patrimonial, Estado d
 | `scripts/armar_balance.py` | Un Balance: `armar_balance.py <salida.xlsx> <config.json>`. |
 | `scripts/fuentes.py` | Lectores de las fuentes de la unidad (papel mensual, T&S, Cuadro FCI banco para el rendimiento y el saldo FCI, planes, F.931, anticipos, DDJJ Ganancias). |
 | `scripts/alquileres.py` | Alquileres, expensas, ABL y AySA de la planilla unificada: factura del locador o contrato, con alertas. |
+| `scripts/boletas.py` | Lee las boletas de tasas municipales (Quilmes, Avellaneda, Florencio Varela, Berazategui, Almirante Brown, AGIP): período, importe, recargo y control contra el código de barras. |
+| `scripts/ocr_boletas.js` | OCR de macOS para las boletas impresas como imagen (en la compu; nada sale a internet). |
 | `scripts/ajuste_inflacion.py` | Ajuste por inflación contable (índices de `indices_facpce.json`): resultados mes a mes, PN y RECPAM, en hojas aparte. |
 | `scripts/pub-descarga.js` | Baja de PUB (ARCA) el PDF del balance presentado de un período. Solo lectura. |
 | `scripts/herramientas/` | `validar.py` y `calcular_eerr.py` (pycel, sin Excel), `chk_config.py` (control del comparativo transcripto), `zoom.py` (leer PDF escaneados). |

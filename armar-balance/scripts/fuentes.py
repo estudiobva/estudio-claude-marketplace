@@ -16,6 +16,7 @@ import unicodedata
 import openpyxl
 
 import alquileres
+import boletas
 
 import re as _re
 import sys as _sys
@@ -365,68 +366,110 @@ def _pdf_texto(f):
         return None
 
 
-def _importe_boleta(t):
-    """Importe a pagar de una boleta municipal. Formatos que se leen:
-    - Quilmes PyP 'IMPORTE: 55580,00'; recibo de tasas 'TOTALES 18,346.08' y 'TOTALES\\n5600,00' (importe en la línea siguiente)
-    - Avellaneda 'Total a pagar: $162.878,00' (el talón se repite tres veces; vale el primero)
-    Un PDF impreso como imagen no tiene texto y no se lee (queda en los avisos)."""
-    m = _re.search(r"IMPORTE:\s*([\d.]+,\d{2})", t)
-    if m:
-        return float(m[1].replace(".", "").replace(",", "."))
-    m = _re.search(r"TOTALES\s+([\d,]+\.\d{2})", t)
-    if m:
-        return float(m[1].replace(",", ""))
-    m = _re.search(r"Total\s+a\s+pagar:?\s*\$?\s*(\d[\d.]*,\d{2})", t, _re.I)
-    if m:
-        return float(m[1].replace(".", "").replace(",", "."))
-    m = _re.search(r"TOTALES\s+(\d[\d.]*,\d{2})\b", t)
-    if m:
-        return float(m[1].replace(".", "").replace(",", "."))
-    m = _re.search(r"IMPORTE\s*\n?\s*([\d.]*\d,\d{2})", t)
-    if m:
-        return float(m[1].replace(".", "").replace(",", "."))
-    return None
+OCR_CACHE = os.path.join("boletas", "boletas-leidas-ocr.json")   # texto de las boletas impresas como imagen, en una subcarpeta de los configs
 
 
-def boletas_tsh():
-    """Publicidad y Propaganda y Marquesinas por mes desde las boletas (01-Impuestos Mensuales/AAAAMM[/TSH]),
-    acuerdo del 01/12/2026. El tipo sale del texto de la boleta ("PUBLICIDAD Y PROPAGANDA" / "MARQUESINAS");
-    si el PDF no tiene texto (impreso como imagen), del nombre. Devuelve (pub[12], marq[12], notas, avisos);
-    None = mes sin boleta."""
-    pub, marq, notas, avisos = [None] * 12, [None] * 12, [], []
-    for i, m in enumerate(MESES_AAAAMM):
-        d = _mes_dir(m)
-        if not d:
-            continue
-        vistos = set()
+def _ocr_boletas(rutas):
+    """{ruta: texto} de boletas impresas como imagen. Lee con el OCR de macOS (en la compu, nada sale a internet) y guarda el
+    texto en Config Balance, así en las PC con Windows se usa lo que ya se leyó en la Mac."""
+    import json
+    import subprocess
+    import tempfile
+    cache_f = os.path.join(CONFIG_DIR, OCR_CACHE)
+
+    def leer_cache():
+        try:
+            with open(cache_f, encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return {}
+    clave = {r: f"{os.path.relpath(r, UNIDAD).replace(os.sep, '/')}|{os.path.getsize(r)}" for r in rutas}
+    cache = leer_cache()
+    faltan = [r for r in rutas if clave[r] not in cache]
+    if faltan and _sys.platform == "darwin":
+        with tempfile.TemporaryDirectory() as td:
+            lista, sal = os.path.join(td, "lista.txt"), os.path.join(td, "salida.jsonl")
+            with open(lista, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(faltan) + "\n")
+            try:
+                subprocess.run(["osascript", "-l", "JavaScript", os.path.join(os.path.dirname(os.path.abspath(__file__)), "ocr_boletas.js"),
+                                lista, sal], check=True, capture_output=True, timeout=600)
+                with open(sal, encoding="utf-8") as fh:
+                    nuevos = {clave[d["ruta"]]: d["texto"] for d in map(json.loads, fh.read().split("\n")[:-1])}
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                nuevos = {}
+        if nuevos:
+            cache = {**leer_cache(), **nuevos}
+            try:
+                os.makedirs(os.path.dirname(cache_f), exist_ok=True)
+                tmp = f"{cache_f}.{os.getpid()}.tmp"
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    json.dump(cache, fh, ensure_ascii=False, indent=0)
+                os.replace(tmp, cache_f)
+            except OSError:
+                pass
+    return {r: cache.get(clave[r], "") for r in rutas}
+
+
+BOLETAS = []   # renglones de boletas que entraron al ejercicio (hoja "Tasas municipales")
+
+
+def boletas_tasas(hasta=12):
+    """Seguridad e Higiene, Publicidad y Propaganda y Marquesinas por mes, desde las boletas en PDF (reunión del 15/12/2026).
+    Busca en todas las carpetas de mes (y su TSH), desde un mes antes del ejercicio hasta hoy: el mes lo da el período de
+    la boleta. Devuelve dict(seh, pub, marq: [12]; notas, avisos, trimestral, a_pagar(fecha))."""
+    ini = MESES_AAAAMM[0]
+    ant = f"{int(ini[:4]) - 1}12" if ini[4:] == "01" else f"{int(ini) - 1}"
+    dirs = {}
+    for base in (IMP, *glob.glob(os.path.join(IMP, "20[0-9][0-9]"))):
+        for d in (os.listdir(base) if os.path.isdir(base) else ()):
+            if _re.fullmatch(r"20\d{4}", d) and d >= ant and os.path.isdir(os.path.join(base, d)):
+                dirs.setdefault(os.path.join(base, d), d)
+    clave = _re.compile(r"tsh|ths|seh|sshh|pyp|publicidad|marquesina|seguridad e hig|anuncio|-ap-")   # "THS": error de tipeo repetido; "AP": anuncios publicitarios (CABA)
+    arch = []
+    for base in (IMP, *glob.glob(os.path.join(IMP, "20[0-9][0-9]"))):   # sueltas en la carpeta del año: "AAAAMM-PYP-BOLETA…"
+        for f in sorted(os.listdir(base)) if os.path.isdir(base) else ():
+            fl = _sin_tildes(f.lower())
+            if _re.match(r"20\d{4}\D", f) and f[:6] >= ant and fl.endswith(".pdf") and clave.search(fl):
+                arch.append((f[:6], os.path.join(base, f)))
+    for d in sorted(dirs, key=lambda x: dirs[x]):
         for base in (os.path.join(d, "TSH"), d):
-            if not os.path.isdir(base):
-                continue
-            for f in sorted(os.listdir(base)):
+            for f in sorted(os.listdir(base)) if os.path.isdir(base) else ():
                 fl = _sin_tildes(f.lower())
-                if not fl.endswith(".pdf") or "ddjj" in fl or not any(k in fl for k in ("pyp", "publicidad", "marquesina")):
-                    continue
-                p = os.path.join(base, f)
-                t = _pdf_texto(p) or ""
-                tu = _sin_tildes(t.upper())
-                tipo = ("pub" if "PUBLICIDAD Y PROPAGANDA" in tu else "marq" if "MARQUESINAS" in tu
-                        else "pub" if ("pyp" in fl or "publicidad" in fl) else "marq")
-                imp = _importe_boleta(t) if t.strip() else None
-                if imp is None:
-                    avisos.append(f"{m}: {f} sin importe legible (PDF {'sin texto, impreso como imagen' if not t.strip() else 'con otro formato'})")
-                    continue
-                clave = (tipo, round(imp, 2))
-                if clave in vistos:  # la misma boleta guardada dos veces (nombre viejo y nuevo)
-                    continue
-                vistos.add(clave)
-                dest = pub if tipo == "pub" else marq
-                dest[i] = (dest[i] or 0.0) + imp
-                VINCULO.setdefault(("PUB" if tipo == "pub" else "MARQ", i), (p, None))
-                notas.append(f"{m}: {'PyP' if tipo == 'pub' else 'Marquesina'} {imp:,.2f} ({f})")
-    return pub, marq, notas, avisos
+                if fl.endswith(".pdf") and (clave.search(fl) or base != d):
+                    arch.append((dirs[d], os.path.join(base, f)))
+    txt = {p: _pdf_texto(p) or "" for _, p in arch}
+    img = [p for p, t in txt.items() if len(t.strip()) < 30 and not boletas.es_ddjj("", os.path.basename(p))]
+    txt.update(_ocr_boletas(img) if img else {})
+    ren, avisos, vistos = [], [], set()
+    for m, p in arch:
+        f, t = os.path.basename(p), txt[p]
+        if boletas.es_ddjj(t, f):
+            continue
+        r = boletas.leer(t)
+        if not r and not boletas.en_cero(t) and clave.search(_sin_tildes(f.lower())):
+            avisos.append(f"{m}: {f} sin importe legible ({'impresa como imagen' if p in img else 'otro formato'})")
+        if r and r[0]["control"] is False:
+            avisos.append(f"{m}: {f} el total leído ({sum(x['importe'] for x in r):,.2f}) no coincide con el código de barras, revisar")
+        for x in r:
+            ren.append(dict(x, ruta=p, archivo=f, carpeta=m, ocr=p in img))
+    ren, reemp, ajenas = boletas.agrupar(ren)
+    avisos += [f"{x['carpeta']}: {x['archivo']} es de otra cuenta municipal ({x['cuenta']}): no se sumó, revisar si está en la carpeta equivocada" for x in ajenas]
+    out = {k: [None] * 12 for k in ("seh", "pub", "marq")}
+    BOLETAS.clear()
+    for x in ren:
+        if x["periodo"] not in MESES_AAAAMM[:hasta]:
+            continue
+        i = MESES_AAAAMM.index(x["periodo"])
+        out[x["tipo"]][i] = round((out[x["tipo"]][i] or 0.0) + x["importe"], 2)
+        VINCULO.setdefault(({"seh": "SEH", "pub": "PUB", "marq": "MARQ"}[x["tipo"]], i), (x["ruta"], None))
+        BOLETAS.append(x)
+    pub = {x["periodo"][4:] for x in ren if x["tipo"] == "pub"}
+    out.update(avisos=avisos, reemplazadas=reemp, trimestral=bool(pub) and pub <= {"03", "06", "09", "12"},
+               a_pagar=lambda corte: round(sum(x["importe"] for x in ren if x["periodo"] <= corte[:6] and x["vto"] > corte), 2))
+    return out
 
 
-# ----------------------------------------------------------------------------- papel de liquidaciones (02/12/2026)
 # El Balance NO lee el EERR: ventas, IIBB, IVA prorrateo, Seguridad e Higiene y Publicidad salen del papel de
 # liquidaciones que usa el equipo (AAAA00-liquidaciones-…xlsx, hoja EERR). Si al papel del equipo le falta el mes,
 # del papel AUTOMATICO (celda amarilla); si el mes no está en ningún papel de liquidaciones (p. ej. meses de 2025),
