@@ -726,56 +726,167 @@ def _carpetas_bancos():
     return out
 
 
+_NO_EXTRACTO = ("acta_", "prestamo", "consolidad", "idyc", "cuadro", "resumen fci")
+_CTA_RE = _re.compile(r"cta[\s._-]*([\d][\d\s._/-]*\d)", _re.I)
+_MESES_TXT = {m: k for k, m in enumerate(("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+                                          "septiembre", "octubre", "noviembre", "diciembre"), 1)}
+
+
+def _mes_de(v):
+    """AAAAMM de una fecha de extracto: datetime, 'dd/mm/aa', 'dd/mm/aaaa' o 'aaaa-mm-dd' (None si no se entiende)."""
+    if hasattr(v, "year") and hasattr(v, "month"):
+        return f"{v.year:04d}{v.month:02d}"
+    t = str(v or "").strip()
+    m = _re.match(r"(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})\b", t)
+    if m:
+        a = m.group(3)
+        return f"{'20' + a if len(a) == 2 else a}{int(m.group(2)):02d}"
+    m = _re.match(r"(\d{4})-(\d{2})-\d{2}", t)
+    return f"{m.group(1)}{m.group(2)}" if m else None
+
+
+_BANCOS_TXT = (("galicia", "GALICIA"), ("comafi", "COMAFI"), ("santander", "SANTANDER"), ("hipotecario", "HIPOTECARIO"),
+               ("macro", "MACRO"), ("nacion", "NACION"), ("bbva", "BBVA"), ("frances", "FRANCES"),
+               ("patagonia", "PATAGONIA"), ("provincia", "PROVINCIA"), ("credicoop", "CREDICOOP"), ("icbc", "ICBC"))
+
+
+def _banco_txt(texto):
+    t = unicodedata.normalize("NFD", texto or "").encode("ascii", "ignore").decode().lower()
+    return next((b for k, b in _BANCOS_TXT if k in t), None)
+
+
+def _cta(texto):
+    m = _CTA_RE.search(texto or "")
+    return _re.sub(r"\D", "", m.group(1)) if m else ""
+
+
+def _hojas_extracto(ruta):
+    """[(hoja, cuenta, [(mes, importe, imputacion)])] de las hojas con el formato de extractico
+    (encabezado con fecha, importe e imputacion), cualquiera sea el nombre del archivo o de la hoja."""
+    wb = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
+    out = []
+    try:
+        for ws in wb.worksheets:
+            filas = ws.iter_rows(values_only=True)
+            hdr = [str(h or "").strip().lower() for h in next(filas, None) or []]
+            if not {"importe", "imputacion", "fecha"} <= set(hdr):
+                continue
+            ci, cm, cf = hdr.index("importe"), hdr.index("imputacion"), hdr.index("fecha")
+            movs = []
+            for r in filas:
+                if not r or len(r) <= max(ci, cm, cf):
+                    continue
+                x = _mes_de(r[cf])
+                if x:
+                    movs.append((x, r[ci], str(r[cm] or "").strip().lower()))
+            out.append((ws.title, _cta(ws.title), movs))
+    finally:
+        wb.close()
+    return out
+
+
 def gastos_bancarios():
     """Comisiones y gastos por mes desde los extractos depurados con extractico.
-    Devuelve (total por mes [12], {banco: set(meses con extracto)}, {banco: [12] gasto}, notas)."""
+    Devuelve (total por mes [12], {banco: set(meses con extracto)}, {banco: [12] gasto}, notas).
+
+    Desde la 0.5.19 (pedido de Victoria, 15/12/2026) reconoce el extracto por su CONTENIDO y no solo por el
+    nombre: primero los extractos_<banco>_<soc>_<AAAAMM>...-depurados.xlsx (mes = periodo del nombre, criterio
+    de extractico) y despues cualquier otro Excel de la carpeta del banco con una hoja de formato extractico
+    (hoja 'Extractos' con fecha, importe e imputacion): CUIT_BANCO_AAAA_extractos_depurados, mes en letras,
+    'Octubre 25 - Agosto 26' (depurar --unico), drive-download-.../. En esos el mes es el de cada movimiento y
+    solo suman los meses que ningun archivo anterior del mismo banco y cuenta ya cubrio (no cuenta dos veces).
+    Los Excel con hoja 'Extracto', 'BBVA', 'Cta ...' (armados sin los scripts) NO se toman: van a las notas."""
     n = len(MESES_AAAAMM)
     tot, cubre, por = [None] * n, {}, {}
+    usados, parecidos, notas_v = {}, [], []   # (banco, cuenta) -> meses ya tomados
+
+    def tomado(banco, cta, x):
+        return any(b == banco and x in ms and (c == cta or not c or not cta) for (b, c), ms in usados.items())
+
+    def sumar(banco, x, imp_, ruta, celda):
+        i = MESES_AAAAMM.index(x)
+        tot[i] = tot[i] or 0.0
+        por.setdefault(banco, [None] * n)
+        por[banco][i] = por[banco][i] or 0.0
+        VINCULO.setdefault(("BANCO", i), (ruta, celda))
+        if imp_ is not None:
+            tot[i] -= imp_
+            por[banco][i] -= imp_
+
     for bp in _carpetas_bancos():
         banco = os.path.basename(bp).upper()
+        estandar, otros = [], []
         for root, dirs, files in os.walk(bp):
             dirs[:] = [d for d in dirs if d not in ("_anteriores", "Inversiones", "FCI") and not d.startswith((".", "_"))]
             for f in sorted(files):
-                m = _DEP_RE.match(f)
-                if not m or f.startswith("~$"):
+                if f.startswith(("~$", ".")) or not f.lower().endswith((".xlsx", ".xlsm")):
                     continue
-                a, z = m.group(2), m.group(3)
                 ruta = os.path.join(root, f)
-                try:
-                    ws = openpyxl.load_workbook(ruta, read_only=True, data_only=True)["Extractos"]
-                except Exception:
+                m = _DEP_RE.match(f)
+                if m:
+                    estandar.append((ruta, m))
+                elif not any(k in f.lower() for k in _NO_EXTRACTO):
+                    otros.append(ruta)
+        # 1) nombre estandar de extractico: el mes es el periodo del nombre
+        for ruta, m in estandar:
+            a, z = m.group(2), m.group(3)
+            try:
+                hojas = [h for h in _hojas_extracto(ruta) if h[0] == "Extractos"]
+            except Exception:
+                continue
+            if not hojas:
+                continue
+            cta = _cta(os.path.basename(ruta))
+            rango = [x for x in MESES_AAAAMM if a <= x <= (z or a)]
+            for x in rango:
+                cubre.setdefault(banco, set()).add(x)
+                usados.setdefault((banco, cta), set()).add(x)
+                sumar(banco, x, None, ruta, "'Extractos'!A1")
+            for x_mov, imp_, im in hojas[0][2]:
+                if im not in GB_IMPUTACIONES or not isinstance(imp_, (int, float)):
                     continue
-                filas = ws.iter_rows(values_only=True)
-                hdr = [str(h or "").strip().lower() for h in next(filas, [])]
-                if not {"importe", "imputacion", "fecha"} <= set(hdr):
-                    continue
-                ci, cm, cf = hdr.index("importe"), hdr.index("imputacion"), hdr.index("fecha")
-                rango = [x for x in MESES_AAAAMM if a <= x <= (z or a)]
-                for x in rango:
-                    cubre.setdefault(banco, set()).add(x)
-                por.setdefault(banco, [None] * n)
-                for x in rango:
-                    i = MESES_AAAAMM.index(x)
-                    tot[i] = tot[i] or 0.0
-                    por[banco][i] = por[banco][i] or 0.0
-                    VINCULO.setdefault(("BANCO", i), (ruta, "'Extractos'!A1"))
-                for r in filas:
-                    if not r or len(r) <= max(ci, cm, cf):
-                        continue
-                    if str(r[cm] or "").strip().lower() not in GB_IMPUTACIONES or not isinstance(r[ci], (int, float)):
-                        continue
-                    if z:  # archivo de varios meses: el mes del movimiento (dd/mm/aa)
-                        fm = _re.match(r"(\d\d)/(\d\d)/(\d\d)", str(r[cf] or ""))
-                        x = f"20{fm.group(3)}{fm.group(2)}" if fm else None
-                    else:
-                        x = a
-                    if x not in MESES_AAAAMM:
-                        continue
-                    i = MESES_AAAAMM.index(x)
-                    tot[i] = (tot[i] or 0.0) - r[ci]
-                    por[banco][i] = (por[banco][i] or 0.0) - r[ci]
+                x = x_mov if z else a
+                if x in MESES_AAAAMM:
+                    sumar(banco, x, imp_, ruta, "'Extractos'!A1")
+        # 2) otros nombres: reconocidos por el contenido, mes de cada movimiento, sin repetir meses ya cubiertos
+        for ruta in sorted(otros, key=lambda r: -os.path.getmtime(r)):
+            try:
+                hojas = _hojas_extracto(ruta)
+            except Exception:
+                continue
+            if not hojas:
+                continue
+            # carpeta que no es de un banco (p. ej. drive-download-...): el banco sale del nombre del archivo
+            banco = os.path.basename(bp).upper() if _banco_txt(os.path.basename(bp)) else \
+                (_banco_txt(os.path.basename(ruta)) or os.path.basename(bp).upper())
+            # Solo la hoja 'Extractos' que escribe extractico: los Excel con hoja 'Extracto', 'BBVA', 'Cta ...'
+            # se armaron sin los scripts (algunos con imputaciones o fechas mal, p. ej. sueldos como comisiones)
+            if not any(h[0] == "Extractos" for h in hojas):
+                parecidos.append(f"{banco}: {os.path.relpath(ruta, bp)}")
+                continue
+            nuevos = set()
+            for hoja, cta_h, movs in [h for h in hojas if h[0] == "Extractos"]:
+                cta = cta_h or _cta(os.path.relpath(ruta, bp))
+                meses = {x for x, _, _ in movs if x in MESES_AAAAMM and not tomado(banco, cta, x)}
+                for x in meses:
+                    sumar(banco, x, None, ruta, f"'{hoja}'!A1")
+                for x, imp_, im in movs:
+                    if x in meses and im in GB_IMPUTACIONES and isinstance(imp_, (int, float)):
+                        sumar(banco, x, imp_, ruta, f"'{hoja}'!A1")
+                if meses:
+                    usados.setdefault((banco, cta), set()).update(meses)
+                    cubre.setdefault(banco, set()).update(meses)
+                    nuevos |= meses
+            if nuevos:
+                notas_v.append(f"{banco}: {os.path.relpath(ruta, bp)} (nombre fuera del estandar, meses "
+                               + ", ".join(f"{x[4:]}/{x[2:4]}" for x in sorted(nuevos)) + ")")
     notas = [f"{b}: " + ", ".join(f"{MESES_AAAAMM[i][4:]}/{MESES_AAAAMM[i][2:4]} {v:,.2f}" for i, v in enumerate(vs) if v)
              for b, vs in sorted(por.items())]
+    if notas_v:
+        notas.append("Tomados por el contenido: " + "; ".join(notas_v))
+    if parecidos:
+        notas.append("NO tomados (Excel con columnas de extracto pero sin la hoja 'Extractos' de extractico: "
+                     "pasar los PDF por extractico-bva): " + "; ".join(parecidos))
     return tot, cubre, por, notas
 
 
