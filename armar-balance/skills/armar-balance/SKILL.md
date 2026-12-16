@@ -68,6 +68,21 @@ Muestra por Balance: ventas, gastos, resultado, `ESP25dif` (el comparativo cuadr
 - **Expensas** (desde 0.5.20): línea propia debajo de Alquileres, solo de la planilla. **ABL y AySA:** primero T&S (Municipalidad) y el libro de compras (Agua); el mes sin dato se completa con la planilla, en amarillo. Si la factura del locador ya incluye expensas, ABL o AySA dentro del costo, no se suman otra vez.
 - **Planes de facilidades** (h.4, desde 0.5.8): el saldo sale del informe **más cercano posterior al cierre** (un ejercicio cerrado el 31/07 usa el de 09/2026); si ninguno es posterior, el más nuevo. Los intereses del ejercicio juntan las cuotas pagadas de todos los informes, para no perder los planes cancelados entre uno y otro. Antes: toma, para cada sociedad, el `INFORME_PLANES_FACILIDADES_AAAAMMDD*.xlsx` más nuevo de `0 - ESTUDIO` (`planes-facilidades-arca`) que la trae **relevada** (hoja INFORME: Situación distinta de NO RELEVADA y con presentaciones leídas). Si en el más nuevo quedó sin relevar (ARCA colgado, sin delegación), usa el anterior y lo anota en la observación de la línea, con la fecha de ese informe como corte. Conviene no borrar los informes viejos de `0 - ESTUDIO`.
 
+### Préstamos y cargas a mano (desde 0.5.21)
+
+- **Préstamos**: el config lleva `prestamos.vigentes` (capital al cierre por préstamo) y `prestamos.cuotas` (cada cuota pagada, con `interes`). El interés va a Intereses de Prestamos en el mes de pago, sin IVA, percepciones ni seguro; `interes: null` deja el mes en rojo. Todo se ve en la hoja 'Préstamos'. BBVA: interés = saldo anterior × tasa / 12 (cuota pura constante). **Mirar siempre los extractos además de la pantalla**: los préstamos BBVA de octubre y noviembre no figuraban en Préstamos online (`ACRED.PRESTAMO` / `DEBITO CUOTA`).
+- **`cargas_manuales`** (config): `[{concepto, mes: AAAAMM, importe, nota}]`. Conserva al regenerar lo que el equipo cargó a mano, solo si la fuente no trae dato. Antes de pisar un Balance, compararlo con el nuevo y pasar acá las cargas manuales.
+
+### Ajuste por inflación contable (desde 0.5.21, reunión del 15/12)
+
+Tres hojas con fórmulas (`scripts/ajuste_inflacion.py`), con el método del papel de trabajo de balances del equipo. No es el ajuste impositivo (ese va en la hoja Ganancias).
+
+- **Índices FACPCE**: índice de cada mes del ejercicio y coeficiente = índice del cierre / índice del mes. Salen de `scripts/indices_facpce.json`; para agregar un mes sin actualizar el plugin, `EERR 2026/Config Balance/indices/indices-facpce.json` con `{"indices": {"AAAAMM": valor}}` (manda sobre el del plugin). Un mes sin publicar queda en amarillo, usa el último índice disponible y todo el ajuste figura PROVISORIO. Nunca estimar un índice.
+- **Ajuste por inflación**: ventas, compras, gastos y rendimiento FCI mes a mes; existencia inicial y amortizaciones con el coeficiente anual; existencia final sin ajuste.
+- **ER y PN ajustados**: Estado de Resultados y patrimonio neto reexpresados, comparativo × coeficiente anual, y el RECPAM por partida doble (bienes de uso − PN inicial − resultados). Sin balance anterior el RECPAM queda pendiente.
+
+Los estados de presentación **siguen en valores históricos** hasta que el socio a cargo apruebe pasarlos. Pendiente de definir: altas de bienes de uso (falta el mes) y stock.
+
 ### Si Excel no recalcula
 
 Los Balances van con recálculo al abrir. Las hojas 'Compras imputadas' y 'Sueldos' del Balance son respaldos armados de las fuentes (papel/libro × Maestro y PDF del F.931), no copias del EERR.
