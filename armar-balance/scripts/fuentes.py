@@ -15,6 +15,8 @@ import unicodedata
 
 import openpyxl
 
+import alquileres
+
 import re as _re
 import sys as _sys
 
@@ -203,6 +205,20 @@ def clasificar_maestro(cuit):
     return CUENTA_A_EERR[c], cuenta, estado
 
 
+CUIT_LOCADORES = set()  # CUIT de los locadores de la sociedad (alquileres.leer); los completa configurar_alquileres()
+ALQ = None
+
+
+def configurar_alquileres():
+    """Lee la planilla de alquileres de la sociedad. Llamar antes de compras_por_concepto()."""
+    global ALQ
+    ALQ = alquileres.leer(var("BVA_ALQUILERES_DIR") or os.path.join(ESTUDIO, "Alquileres"), CUIT, MESES_AAAAMM)
+    CUIT_LOCADORES.clear()
+    for g in ALQ["grupos"]:
+        CUIT_LOCADORES.update(g["cuits"])
+    return ALQ
+
+
 def leer_papel_compras(path):
     """Todas las compras de la hoja "Compras portal iva" del papel mensual, RECLASIFICADAS desde cero con el
     Maestro de Proveedores por CUIT (reunión del 01/12/2026): la clasificación que trae el papel (columna
@@ -250,7 +266,10 @@ def leer_papel_compras(path):
             concepto = CLASE_A_EERR.get(vieja) or CUENTA_A_EERR.get(vieja) or "GASTOS VARIOS"
             cuenta = f"(sin Maestro) {vieja or '-'}"
             avisos.append(f"{prov} ({r[icuit]}): no está en el Maestro → {concepto} por la clasificación del papel")
-        out.append((concepto, costo, prov, cuenta))
+        cu = _re.sub(r"\D", "", str(r[icuit]))
+        if cu in CUIT_LOCADORES and not concepto.startswith("EXCLUIDO"):  # locador de la sociedad: es alquiler aunque el Maestro diga otra cosa
+            concepto = "ALQUILERES"
+        out.append((concepto, costo, prov, cuenta, cu, g(r, "IMPORTE TOTAL")))
     return out, "; ".join(sorted(set(avisos))), total
 
 
@@ -317,7 +336,7 @@ def compras_por_concepto(eerr_path=None):
     return valores, origen, []
 
 
-DETALLE_COMPRAS = {}  # aaaamm -> [(concepto, costo, proveedor, cuenta)]
+DETALLE_COMPRAS = {}  # aaaamm -> [(concepto, costo, proveedor, cuenta, CUIT, total con IVA)]
 
 
 def ncr_papel(aaaamm):
