@@ -13,7 +13,9 @@ for f in sorted(x for x in _fs if not os.path.basename(x).startswith("~$")):
         except Exception: return "ERR"
     nom = os.path.basename(f).split(" - ")[1]
     wb = openpyxl.load_workbook(f); errs = []
-    for sh in ("Situación Patrimonial", "Estado de Resultados", "Flujo de Efectivo", "Anexo 2", "Anexo 3", "Evolución PN", "Nota 2", "Resumen Patrimonial"):
+    for sh in ("Situación Patrimonial", "Estado de Resultados", "Flujo de Efectivo", "Anexo 2", "Anexo 3", "Evolución PN", "Nota 2", "Resumen Patrimonial",
+               "Índices FACPCE", "Ajuste por inflación", "ER y PN ajustados"):
+        if sh not in wb.sheetnames: continue  # Balances anteriores a la 0.5.21
         for row in wb[sh].iter_rows(min_row=6):
             for c in row:
                 if isinstance(c.value, str) and c.value.startswith("="):
