@@ -75,7 +75,7 @@ Muestra por Balance: ventas, gastos, resultado, `ESP25dif` (el comparativo cuadr
 ### Préstamos y cargas a mano (desde 0.5.21)
 
 - **Préstamos**: el config lleva `prestamos.vigentes` (capital al cierre por préstamo) y `prestamos.cuotas` (cada cuota pagada, con `interes`). El interés va a Intereses de Prestamos en el mes de pago, sin IVA, percepciones ni seguro; `interes: null` deja el mes en rojo. Todo se ve en la hoja 'Préstamos'. BBVA: interés = saldo anterior × tasa / 12 (cuota pura constante). **Mirar siempre los extractos además de la pantalla**: los préstamos BBVA de octubre y noviembre no figuraban en Préstamos online (`ACRED.PRESTAMO` / `DEBITO CUOTA`).
-- **`cargas_manuales`** (config): `[{concepto, mes: AAAAMM, importe, nota}]`. Conserva al regenerar lo que el equipo cargó a mano, solo si la fuente no trae dato. Antes de pisar un Balance, compararlo con el nuevo y pasar acá las cargas manuales.
+- **`cargas_manuales`** (config): `[{concepto, mes: AAAAMM, importe, nota}]`. Conserva al regenerar lo que el equipo cargó a mano, solo si la fuente no trae dato. Antes de pisar un Balance, compararlo con el nuevo y pasar acá las cargas manuales. Con `reemplaza: <importe de la fuente>` corrige un importe mal cargado en la fuente (por ejemplo, una cuota duplicada en Zetti); si la fuente cambia, no corrige y avisa.
 
 ### Ajuste por inflación contable (desde 0.5.21, reunión del 15/12)
 
