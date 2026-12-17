@@ -19,6 +19,8 @@ def leer(ruta):
       costo_emision=g(r'Costo Emisi[oó]n:\s*'+N), fuente='VIII',
       # contribuciones ANTES de retenciones (secciones I y II), criterio del 01/12/2026 (f931-sueldos)
       sub351=g(r'Subtotal contribuciones S\.S\.\s+'+N), sub352=g(r'Subtotal contribuciones O\.S\.\s+'+N),
+      # costo de ART del período: 'L.R.T. total a pagar' (sección VI); el 312 de la VIII es lo que se ingresa y puede ser menor
+      lrt_total=g(r'L\.R\.T\. total a pagar\s+'+N),
       ret_ss=g(r'Retenciones S\.S\.\s+'+N), ret_os=g(r'Retenciones O\.S\.\s+'+N))
     viii=[d[k] for k in ('c301','c302','c351','c352','c312','c028')]
     if rect>0 and all((v or 0)==0 for v in viii):

@@ -1204,7 +1204,9 @@ def f931(aaaamm):
             # contribuciones S.S./O.S., secciones I y II), acuerdo del 01/12/2026; sin subtotal legible, las de la sección VIII
             x["c351_bal"] = x["sub351"] if x.get("sub351") is not None else x["c351"]
             x["c352_bal"] = x["sub352"] if x.get("sub352") is not None else x["c352"]
-            x["costo_eerr"] = (x["rem_art"] or 0) + (x["c351_bal"] or 0) + (x["c352_bal"] or 0) + (x["c312"] or 0) + (x["c028"] or 0)
+            # ART: L.R.T. total a pagar (sección VI), acuerdo del 15/12/2026; el 312 de la sección VIII queda para la deuda (a_pagar)
+            x["c312_bal"] = x["lrt_total"] if x.get("lrt_total") is not None else x["c312"]
+            x["costo_eerr"] = (x["rem_art"] or 0) + (x["c351_bal"] or 0) + (x["c352_bal"] or 0) + (x["c312_bal"] or 0) + (x["c028"] or 0)
             x["a_pagar"] = sum((x[k] or 0) for k in ("c301", "c302", "c351", "c352", "c312"))
             return x
     return None
