@@ -417,6 +417,10 @@ function cerradoDesde(p, desde) {
 // Cuota pagada: el Estado de Cuota dice "Cancelada" o algun intento dice "Pago".
 // Cuota IMPAGA: no esta pagada y su 1° vencimiento es anterior a hoy.
 // Cuota a vencer: 1° vencimiento hoy o despues.
+// Cuota a confirmar: vencio hace 5 dias o menos y ARCA no informa ni pago ni
+// motivo de rechazo (tarda en registrar el debito; caso real 17/12/2026: todas
+// las cuotas del 16/12 de todas las sociedades). No cuenta como impaga.
+const DIAS_REGISTRO = 5;
 function analizar(plan, hoy = new Date()) {
   const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
   const obs = [...(plan.observaciones || [])];
@@ -441,6 +445,8 @@ function analizar(plan, hoy = new Date()) {
     // Sin la pantalla Ver Pagos no se puede afirmar que una cuota vencida este
     // impaga: se deja sin dato (caso real: un timeout de Ver Pagos daba un falso "impaga").
     else if (!plan.pagos && fv1 && fv1 < inicioHoy) estado = 'Sin dato';
+    else if (fv1 && fv1 < inicioHoy && (inicioHoy - fv1) / 86400000 <= DIAS_REGISTRO + 0.5 &&
+             pg && !pg.intentos.some(x => x.motivo)) estado = 'A confirmar';
     else if (fv1 && fv1 < inicioHoy) estado = 'IMPAGA';
     else if (fv1) estado = 'A vencer';
     else estado = 'Sin dato';
@@ -469,7 +475,7 @@ function analizar(plan, hoy = new Date()) {
 
   const pagadas = cuotas.filter(c => c.estado === 'Pagada');
   const impagas = cuotas.filter(c => c.estado === 'IMPAGA');
-  const aVencer = cuotas.filter(c => c.estado === 'A vencer');
+  const aVencer = cuotas.filter(c => c.estado === 'A vencer' || c.estado === 'A confirmar');
   const sum = (arr, k) => arr.reduce((a, c) => a + (c[k] || 0), 0);
   const consolidado = typeof plan.fila.consolidado === 'number' ? plan.fila.consolidado : aNumero(plan.fila.consolidado);
   const capitalPagado = sum(pagadas, 'capital');
@@ -491,6 +497,7 @@ function analizar(plan, hoy = new Date()) {
   if (!plan.cronograma) obs.push('Sin cronograma: las cuotas futuras pueden faltar.');
   for (const c of cuotas) {
     if (c.soloEnCronograma && c.estado !== 'A vencer') obs.push(`Cuota ${c.cuota}: vencida y sin registro en Ver Pagos.`);
+    if (c.estado === 'A confirmar') obs.push(`Cuota ${c.cuota}: vencio el ${c.venc1} y ARCA todavia esta sin registro del debito; volver a correr en unos dias.`);
     if (c.fueraDeTermino) obs.push(`Cuota ${c.cuota}: pagada fuera de termino el ${c.fechaPago} (vencia ${c.venc1}).`);
   }
   if (!plan.pagos) obs.push('No se pudo leer Ver Pagos: el estado de las cuotas vencidas queda sin dato.');
