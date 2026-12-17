@@ -21,6 +21,7 @@ async function abrirAmbientes(page) {
   await page.waitForTimeout(1500);
 }
 
+let LISTA = [];
 async function empresas(page) {
   await page.waitForTimeout(3000);
   await abrirAmbientes(page);
@@ -29,6 +30,7 @@ async function empresas(page) {
   if (!m) throw new Error('NACION: no pude leer la lista de Ambientes.');
   const lista = m.split(/\nSalir\b/)[0].split('\n').map(s => s.trim()).filter(Boolean);
   await page.keyboard.press('Escape').catch(() => {});
+  LISTA = lista;
   return lista;
 }
 
@@ -36,12 +38,19 @@ async function entrar(page, nombre) {
   await abrirAmbientes(page);
   await page.getByText(nombre, { exact: true }).first().click();
   // Al cambiar de ambiente vuelve al inicio con la razon social en el saludo.
+  // Mientras el menu sigue abierto (o la empresa anterior sigue en pantalla) se ve el
+  // nombre de otra sociedad: solo se da por cambiado si la pedida es la unica a la vista.
+  // Si no se puede confirmar se corta: /loans no muestra la empresa y se leeria otra.
+  const otras = LISTA.filter(n => n !== nombre && !nombre.includes(n));
   for (let i = 0; i < 30; i++) {
     await page.waitForTimeout(700);
     const t = await page.innerText('body').catch(() => '');
-    if (/Mis cuentas/i.test(t) && t.includes(nombre)) break;
+    if (/Mis cuentas/i.test(t) && t.includes(nombre) && !otras.some(n => t.includes(n))) {
+      await page.waitForTimeout(1500);
+      return;
+    }
   }
-  await page.waitForTimeout(1500);
+  throw Object.assign(new Error(`NACION: no pude confirmar el cambio a "${nombre}".`), { code: 'empresa_equivocada' });
 }
 
 async function irAPrestamos(page) {

@@ -90,9 +90,10 @@ const slug = (nombre) => String(nombre).normalize('NFD').replace(/[\u0300-\u036f
 // ── bancos de la sociedad segun el Maestro ──────────────────────────────────
 // Hoja MAESTRO: fila 2 de encabezados; columnas Galicia, Galicia +, Comafi,
 // Hipotecario, Patagonia, Provincia, Nacion, Frances, Macro, Santander con "Si".
+let _maestro = null;   // se consulta una vez por sociedad: se lee el archivo una sola vez
 function bancosDelMaestro(cuit) {
   const archivo = path.join(rutas.raiz(), '0 - ESTUDIO - 00000000000', 'Maestro de Sociedades.xlsx');
-  const filas = readWorkbook(fs.readFileSync(archivo)).rows('MAESTRO');
+  const filas = (_maestro = _maestro || readWorkbook(fs.readFileSync(archivo)).rows('MAESTRO'));
   const iEnc = filas.findIndex(f => f.some(c => /^CUIT$/i.test(String(c).trim())));
   if (iEnc < 0) throw new Error('No encuentro la fila de encabezados en la hoja MAESTRO.');
   const enc = filas[iEnc].map(c => String(c).trim());

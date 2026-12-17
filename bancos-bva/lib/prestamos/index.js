@@ -21,6 +21,7 @@ const MODULOS = {
   MACRO:  require('./macro'),
   PATAGONIA: require('./patagonia'),
   PROVINCIA: require('./provincia'),
+  GALICIA: require('./galicia'),
 };
 
 module.exports = { MODULOS, bancos: Object.keys(MODULOS) };

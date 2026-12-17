@@ -12,6 +12,7 @@
 //     navegador en el selector), el banco no deja volver a entrar por 10 minutos
 //     ("ya contás con una sesión activa").
 
+const { num } = require('./cierre');
 const sinAcentos = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 async function botones(page) {
@@ -61,6 +62,18 @@ async function entrar(page, nombre) {
   await page.locator(`#${b.id}`).click();
   await page.locator('#financiaciones').waitFor({ state: 'visible', timeout: 30000 });
   await page.waitForTimeout(1500);
+  await verificarEmpresa(page, nombre);
+}
+
+// El encabezado muestra la razon social de la empresa abierta, igual que el selector.
+const plano = (s) => sinAcentos(s).replace(/\s+/g, ' ').trim();
+async function verificarEmpresa(page, nombre) {
+  for (let i = 0; i < 12; i++) {
+    const t = await page.innerText('body').catch(() => '');
+    if (t.split('\n').some(l => plano(l) === plano(nombre))) return;
+    await page.waitForTimeout(700);
+  }
+  throw Object.assign(new Error(`MACRO: se pidio "${nombre}" y la pantalla no muestra esa empresa.`), { code: 'empresa_equivocada' });
 }
 
 async function irAPrestamos(page) {
@@ -102,6 +115,7 @@ async function listar(page) {
         datos: { producto: c[1], capital_adeudado: c[2], proxima_cuota: c[3], proximo_pago: c[4].replace(/^Vence\s*/i, '') } });
     }
   }
+  prestamos.forEach(p => { p.unico = prestamos.length === 1; });
   return { texto, prestamos: prestamos.length ? prestamos : null };
 }
 
@@ -110,13 +124,13 @@ async function listar(page) {
 async function cuadro(page, prestamo, { guardar, tabla }) {
   // Cada plan se abre desde el listado (VOLVER no siempre deja el menu listo).
   if (!/listado de prestamos/.test(sinAcentos(await page.innerText('body').catch(() => '')))) await irAPrestamos(page);
-  const ok = await page.evaluate(({ id, i }) => {
+  const ok = await page.evaluate(({ id, unico }) => {
     const filas = [...document.querySelectorAll('[id^="menuTableWidget"]')];
-    const m = filas.find(x => (x.closest('tr') || x.parentElement.parentElement).innerText.includes(id)) || filas[i];
+    const m = filas.find(x => (x.closest('tr') || x.parentElement.parentElement).innerText.includes(id)) || (unico && filas.length === 1 ? filas[0] : null);
     const li = m && m.querySelector('#menu_cuotas');
     if (li) li.click();
     return !!li;
-  }, { id: prestamo.id, i: prestamo.i });
+  }, { id: prestamo.id, unico: prestamo.unico });
   if (!ok) throw new Error(`MACRO: no encuentro "Plan de Cuotas" del prestamo ${prestamo.id}.`);
   for (let k = 0; k < 40; k++) {
     await page.waitForTimeout(700);
@@ -124,6 +138,7 @@ async function cuadro(page, prestamo, { guardar, tabla }) {
   }
   await page.waitForTimeout(1500);
   const texto = await page.innerText('body');
+  if (!texto.includes(prestamo.id)) throw new Error(`MACRO: el plan de cuotas abierto no es el del prestamo ${prestamo.id}.`);
   const lineas = texto.split('\n');
   const iEnc = lineas.findIndex(l => /^Num\. de cuota\t/i.test(l.trim()));
   if (iEnc < 0) throw new Error(`MACRO: el plan de cuotas del prestamo ${prestamo.id} no cargo.`);
@@ -137,14 +152,51 @@ async function cuadro(page, prestamo, { guardar, tabla }) {
   const pagas = (texto.match(/Cuotas\s*pagas\s*\n\s*(\d+\/\d+)/i) || [])[1];
   if (pagas) prestamo.datos = { ...(prestamo.datos || {}), cuotas_pagas: pagas };
   prestamo.datos = { ...(prestamo.datos || {}), cuotas: filas.length, vencimiento: (filas[filas.length - 1] || [])[1] || '' };
+  prestamo.plan = { encabezado: enc, filas };
+  prestamo.control = { adeudado: num(prestamo.datos.capital_adeudado), proxima: num(prestamo.datos.proxima_cuota),
+    cuotasBanco: pagas ? Number(pagas.split('/')[1]) : null };
   tabla(enc, filas);
-  try { await guardar(await page.pdf({ format: 'A4', landscape: true, printBackground: true }), 'plan.pdf', 'cuadro-marcha'); }
+  // Hoja ancha: en A4 se cortaba la columna "Estado".
+  try { await guardar(await page.pdf({ width: '1700px', height: '1100px', printBackground: true }), 'plan.pdf', 'cuadro-marcha'); }
   catch { await guardar(await page.screenshot({ fullPage: true }), 'plan.png', 'cuadro-marcha'); }
+  await detalle(page, prestamo);
   await irAPrestamos(page);
+}
+
+// "Etiqueta<TAB>valor" o "Etiqueta<TAB>" y el valor en la linea siguiente (relevado el 16/12/2026).
+function datosDetalle(texto) {
+  const v = (rotulo) => {
+    const i = texto.indexOf(`\n${rotulo}\t`);
+    if (i < 0) return undefined;
+    return texto.slice(i + rotulo.length + 2).split('\n').map(s => s.trim()).find(Boolean);
+  };
+  const d = { estado_banco: v('Estado'), importe: v('Monto original'), fecha_otorgamiento: v('Fecha de alta'),
+    tna: v('Tasa nominal anual (T.N.A.)'), cft: v('CFT'), monto_vencido: v('Monto total cuotas vencidas') };
+  return Object.fromEntries(Object.entries(d).filter(([, x]) => x));
+}
+
+// Solapa "Detalle de préstamos" del mismo prestamo. Es un dato extra: si no abre, se sigue.
+async function detalle(page, prestamo) {
+  try {
+    await page.getByText('Detalle de préstamos', { exact: true }).first().click({ timeout: 8000 });
+    await page.waitForTimeout(3500);
+    const texto = await page.innerText('body');
+    if (texto.includes(prestamo.id)) prestamo.datos = { ...prestamo.datos, ...datosDetalle(texto) };
+  } catch { /* sin detalle */ }
+}
+
+// "Actualmente no es posible realizar esta operación" (16/12/2026): el banco deja solo el
+// cartel, sin selector ni SALIR. Todo lo que sigue falla hasta volver a entrar.
+async function viva(page) {
+  return (await page.locator('#widgetLogoutBtn').count()) > 0 || enSelector(page);
 }
 
 // Cierra la sesion de verdad: de la empresa al selector y del selector afuera.
 async function salir(page) {
+  if (!(await viva(page).catch(() => true))) {
+    await page.getByText('ACEPTAR', { exact: true }).first().click({ timeout: 3000 }).catch(() => {});
+    await page.waitForTimeout(4000);
+  }
   for (let i = 0; i < 2; i++) {
     if (!(await page.locator('#widgetLogoutBtn').count().catch(() => 0))) return;
     const eraSelector = await enSelector(page);
@@ -153,4 +205,4 @@ async function salir(page) {
   }
 }
 
-module.exports = { banco: 'MACRO', sesion: 'unica', empresas, entrar, listar, cuadro, salir };
+module.exports = { banco: 'MACRO', sesion: 'unica', empresas, entrar, listar, cuadro, salir, viva, datosDetalle };
