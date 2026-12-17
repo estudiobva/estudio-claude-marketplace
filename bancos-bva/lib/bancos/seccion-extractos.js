@@ -218,4 +218,4 @@ async function salir(banco, page) {
   return true;
 }
 
-module.exports = { irAExtractos, tieneRuta, salir, RUTAS };
+module.exports = { irAExtractos, tieneRuta, salir, RUTAS, GALICIA };

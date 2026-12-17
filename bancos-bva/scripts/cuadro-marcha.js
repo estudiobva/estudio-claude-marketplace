@@ -13,6 +13,7 @@
  *                 navegacion de prestamos en lib/prestamos/.
  *   --cuit / --nombre   Solo esas sociedades: una o varias separadas por coma (CUIT o
  *                 nombre de la carpeta de la unidad). Sirve para reprocesar las que fallaron.
+ *   --entrar-con  Galicia: sociedad cuyo usuario ve a todas (o GALICIA_ENTRAR_CON en el .env).
  *   --salida      Carpeta destino (default ~/Documents/BVA-salidas/cuadro-marcha,
  *                 o $BVA_SALIDAS_PATH/cuadro-marcha).
  *   --unidad      Archiva en la unidad: [Sociedad]/03-Bancos y Conciliaciones/[BANCO]/Prestamos/.
@@ -102,6 +103,8 @@ const QUE_HACER = {
   pantalla_perdida: 'El banco dejo de responder en el medio: volver a correr con --pendientes mas tarde.',
   no_figura: 'La sociedad no esta entre las empresas que muestra el banco con este usuario.',
   banco_no_cubierto: 'El script no entra a ese banco: leer la pantalla de prestamos a mano (Claude in Chrome).',
+  clave_vencida_empresa: 'El usuario general tiene la clave vencida en esa empresa: cambiarla entrando a mano.',
+  sin_entrar_con: 'Galicia tiene un usuario por sociedad: indicar cual ve a todas con --entrar-con o GALICIA_ENTRAR_CON.',
   sin_relevar: 'Hay prestamos pero la pantalla todavia no se sabe leer: correr con --relevar y ajustar lib/prestamos/<banco>.js.',
 };
 const conQueHacer = (code, mensaje) => ({ code, mensaje, ...(QUE_HACER[code] ? { que_hacer: QUE_HACER[code] } : {}) });
@@ -159,11 +162,18 @@ async function abrirNavegador() {
 }
 
 let _browser = null;
-async function entrarAlBanco(banco) {
+// soc: entrar con el usuario propio de esa sociedad (Galicia), solo si esta en la lista vigente.
+async function entrarAlBanco(banco, soc = null) {
   if (!_browser || !_browser.isConnected()) _browser = await abrirNavegador();
   const context = await _browser.newContext({ locale: 'es-AR', acceptDownloads: true });
   const page = await context.newPage();
-  let cred = await cb.buscar({ banco: bancos.nombreEnClaves(banco) });
+  const { entrarCon } = prest.MODULOS[banco];   // Galicia: login de una sociedad que ve a todas
+  let cred;
+  if (soc) {
+    try { cred = await cb.buscar({ banco: bancos.nombreEnClaves(banco), cuit: soc.cuit, sociedad: soc.nombre }); }
+    catch (e) { throw Object.assign(e, { code: 'sin_credenciales' }); }
+    if (cred.lista && cred.lista !== 'A-C') throw Object.assign(new Error(`${banco}: ${soc.nombre} no esta en la lista vigente de claves (columnas A-C).`), { code: 'sin_credenciales' });
+  } else cred = await cb.buscar({ banco: bancos.nombreEnClaves(banco), ...(entrarCon ? { sociedad: entrarCon(args) } : {}) });
   try { await bancos.adaptador(banco).login(page, cred, {}); }
   catch (e) { await context.close().catch(() => {}); throw e; }
   finally { cred = null; }
@@ -298,6 +308,7 @@ async function procesarBanco(banco, alcance, filtro, previas, avance) {
     const res = await recorrer(io, mod, objetivoDe);
     if (res.error) out.error = conQueHacer(codigoDe(res.error), res.error.message.split('\n')[0]);
     out.reingresos = res.reingresos;
+    if (mod.claveDeSociedad) await conClavePropia(banco, mod, io, out, res.objetivo, avance);
     // Sociedades que deberian estar en el banco (pedidas, o "Si" en el Maestro) y no figuran.
     for (const s of alcance) {
       if (!enBanco.has(s.cuit) && figuraEnMaestro(s, banco)) {
@@ -314,6 +325,42 @@ async function procesarBanco(banco, alcance, filtro, previas, avance) {
   out.empresas.push(...guardadas.values());
   avance(out);
   return out;
+}
+
+// Empresas donde el usuario general tiene la clave vencida: se entra con el usuario propio
+// de la sociedad, UN intento por sociedad (si lo rechaza, queda no_leida y no se insiste).
+const DE_CLAVE = new Set(['credenciales_invalidas', 'bloqueado', 'clave_vencida']);
+// Claves que ya fallaron y siguen igual: la planilla no se modifico despues de esa corrida.
+function clavesYaProbadas(banco) {
+  const out = new Map();
+  const cambio = fs.statSync(cb.filePath()).mtimeMs;
+  for (const f of fs.readdirSync(SALIDA).filter(n => /^cuadro-marcha-\d{4}.*\.json$/.test(n)).sort()) {
+    const p = path.join(SALIDA, f);
+    if (fs.statSync(p).mtimeMs < cambio) continue;
+    let j; try { j = JSON.parse(fs.readFileSync(p, 'utf8')); } catch { continue; }
+    for (const b of (j.resultados || []).filter(x => x.banco === banco)) for (const e of b.empresas || []) {
+      if (e.cuit && e.error && DE_CLAVE.has(e.error.code)) out.set(e.cuit, e.error);
+    }
+  }
+  return out;
+}
+
+async function conClavePropia(banco, mod, io, out, objetivo, avance) {
+  const probadas = clavesYaProbadas(banco);
+  const faltan = out.empresas.filter(e => e.error && e.error.code === 'clave_vencida_empresa' && e.cuit);
+  const repetidas = faltan.filter(e => probadas.has(e.cuit));
+  if (repetidas.length) log(`${banco}: ${repetidas.length} claves propias ya fallaron y la planilla no cambió: no se prueban de nuevo.`);
+  for (const [i, e] of faltan.entries()) {
+    if (probadas.has(e.cuit)) { e.error = { ...probadas.get(e.cuit) }; continue; }
+    const o = objetivo.find(x => x.empresa === e.empresa);
+    log(`${banco} clave propia [${i + 1}/${faltan.length}] ${o.soc.nombre}`);
+    let ctx = null, r;
+    try { ctx = await entrarAlBanco(banco, o.soc); r = await io.procesar(ctx.page, o); }
+    catch (x) { r = await io.fallo(ctx && ctx.page, o, x); if (!ctx) log(`  ERROR ${r.error.code} — ${r.error.mensaje}`); }
+    finally { await io.cerrar(ctx, mod); }
+    out.empresas[out.empresas.indexOf(e)] = r;
+    avance(out);
+  }
 }
 
 // ── lecturas anteriores ─────────────────────────────────────────────────────

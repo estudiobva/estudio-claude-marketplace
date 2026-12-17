@@ -11,8 +11,9 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && node scripts/cuadro-marcha.js
 
 | Flag | Qué hace |
 |---|---|
-| `--banco` | `todos` (default) o varios separados por coma: hoy `NACION`, `MACRO`, `PATAGONIA`, `PROVINCIA`. |
+| `--banco` | `todos` (default) o varios separados por coma: hoy `NACION`, `MACRO`, `PATAGONIA`, `PROVINCIA`, `GALICIA`. |
 | `--cuit` / `--nombre` | Solo esa sociedad (nombre de la carpeta de la unidad). |
+| `--entrar-con` | Galicia: sociedad cuyo usuario ve a todas las empresas (o `GALICIA_ENTRAR_CON` en el `.env`). Sin esto no entra. |
 | `--salida` | Default `~/Documents/BVA-salidas/cuadro-marcha/` (o `BVA_SALIDAS_PATH`). |
 | `--unidad` | Archiva en `[Sociedad]/03-Bancos y Conciliaciones/[BANCO]/Prestamos/`. |
 | `--pendientes[=N]` | Solo lo que falta: saltea las sociedades leídas bien en los últimos N días (default 15) y las suma a la planilla con su fecha. Es lo que hay que correr después de un corte. |
@@ -66,7 +67,7 @@ no se reintenta nunca.
 Con `--cierre`, si hoy no se pudo leer una sociedad se usa su última lectura buena (hasta 30 días) y
 queda dicho en `revisar`.
 
-Límites del cierre: el capital solo sale del plan de cuotas del banco (hoy Macro). Los demás
+Límites del cierre: el capital solo sale del plan de cuotas del banco (hoy Macro y Galicia). Los demás
 préstamos quedan con `capital: null` y el total en `null`, salvo los que no pagaron ninguna cuota al
 cierre (capital = importe acreditado). El extracto no separa capital de interés. **No reemplazar con
 este JSON un config que ya tenga saldos leídos a mano en BBVA, Santander, Galicia o Comafi**: usarlo
@@ -81,7 +82,7 @@ para completar y controlar.
 | Patagonia | **Clave vencida** el 04/12 (hay que renovarla). 5 empresas (con CUIT). Lee la tabla de préstamos, pero todavía no se vio una fila real: cotejar con el PDF. Una de ellas: `sin_funcionalidad` (no tiene contratada la consulta). |
 | Provincia | OK, una sola empresa. Sin plan de cuotas online; contrato mutuo da error 500 del banco. |
 | Hipotecario | Sin navegación: el usuario del estudio no tiene sección de préstamos. |
-| Galicia | Falta la navegación (login por sociedad). A mano: Elegir otra empresa → Financiaciones → Préstamos. |
+| Galicia | OK, 58 empresas con un solo login (`--entrar-con`). Lee los datos que el banco manda en JSON: saldo, tasa y plan completo con capital, interés e IVA, más el PDF del banco. No trae la fecha de otorgamiento (sale del extracto). En el menú del préstamo también está "Pagar": el script solo toca "Mostrar detalle". La clave vence por empresa: si el usuario general la tiene vencida en una, prueba UNA vez el usuario propio de la sociedad (lista A-C) y no repite mientras la planilla de claves no cambie; si tampoco entra, queda `no_leida` (no es "sin préstamos"). |
 | BBVA, Comafi, Santander | Sin navegación: bloquean el navegador automatizado. Leerlos con Claude in Chrome; lo que figure en los extractos sale igual en el control. |
 
 Para sumar un banco: `lib/prestamos/<banco>.js` (ver `lib/prestamos/index.js`) y relevar con `--relevar`.

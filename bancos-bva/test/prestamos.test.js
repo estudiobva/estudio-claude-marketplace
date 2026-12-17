@@ -109,3 +109,16 @@ test('error de una sola empresa: sigue con la proxima sin reingresar', async () 
   assert.equal(reg.ingresos, 1);
   assert.deepEqual(r.resultados.map(x => x.estado), ['sin_prestamos', 'no_leida', 'sin_prestamos', 'sin_prestamos']);
 });
+test('Galicia: plan desde el JSON del banco, con capital, interes e IVA', () => {
+  const g = require('../lib/prestamos/galicia');
+  const q = (n, f, st, xs) => ({ installment_number: n, end_of_term: `${f}T00:00:00.000-03`, status_of_instalment: st, is_partial_payment: false,
+    total_intallments_amount: { value: xs.reduce((t, x) => t + x[1], 0) }, installment_amounts: { installment_amount: xs.map(([description, value]) => ({ description, amount_currency: { value } })) } });
+  const p = g.planDe([q(2, '2026-12-21', '02', [['AMORTIZACION', 100], ['INTERES NOMINAL', 10], ['IVA INTERES NOMINAL', 1.05], ['IVAP INTERES NOMINAL', 0.15]]),
+    q(1, '2026-11-19', '00', [['INTERES NOMINAL', 10]])]);
+  assert.deepEqual(p.filas[0], ['1', '19/11/2026', '$ 10,00', '$ 0,00', '$ 10,00', '$ 0,00', '$ 0,00', 'Pagada']);
+  assert.deepEqual(p.filas[1].slice(2), ['$ 111,20', '$ 100,00', '$ 10,00', '$ 1,05', '$ 0,15', 'Vence el 21/12/2026']);
+  assert.deepEqual(c.analizar(p, { hoy: '2026-12-01', adeudado: 100, cuotasBanco: 2 }).avisos, []);
+  assert.ok(g.esLaMisma('SOY EJEM...COMANDITA SIMPLE', 'Soy Ejemplo Uno Sociedad En Comandita Simple'));
+  assert.ok(g.esLaMisma('SOY EJEMPLO 7 S. C. S.', 'Soy Ejemplo 7 S. C. S.'));
+  assert.ok(!g.esLaMisma('SOY EJEMPLO 7 S. C. S.', 'Soy Ejemplo 8 S. C. S.'));
+});
