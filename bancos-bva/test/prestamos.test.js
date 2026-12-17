@@ -122,3 +122,10 @@ test('Galicia: plan desde el JSON del banco, con capital, interes e IVA', () => 
   assert.ok(g.esLaMisma('SOY EJEMPLO 7 S. C. S.', 'Soy Ejemplo 7 S. C. S.'));
   assert.ok(!g.esLaMisma('SOY EJEMPLO 7 S. C. S.', 'Soy Ejemplo 8 S. C. S.'));
 });
+test('saldo al cierre con los pagos del banco, sin plan de cuotas', () => {
+  const s = [{ fecha: '2026-09-10', saldo: 100 }, { fecha: '2026-10-10', pagado: 30, saldo: 80 }, { fecha: '2026-12-01', pagado: 30, saldo: 59 }];
+  assert.equal(c.saldosAlCierre(s, '2026-11-30').capital, 80);
+  assert.equal(c.saldosAlCierre(s, '2026-11-30').cuotas[0].capital, 20);
+  assert.equal(c.saldosAlCierre(s, '2026-12-31').capital, 59);
+  assert.equal(c.saldosAlCierre(s, '2026-08-31'), null);
+});

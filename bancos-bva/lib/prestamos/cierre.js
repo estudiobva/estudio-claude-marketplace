@@ -100,4 +100,14 @@ function alCierre(plan, { cierre, hoy, pagos = null, extractosHasta = null }) {
   return { capital: saldo, pagas: `${pagadas.length} de ${cs.length}`, cuotas, provisorio, avisos };
 }
 
-module.exports = { num, iso, ddmm, pesos, r2, cuotasDe, analizar, alCierre };
+// Capital al cierre desde el saldo que deja cada pago, sin plan de cuotas.
+//   saldos: [{ fecha, pagado, saldo, interes? }]; el primero es el alta (saldo = importe otorgado)
+function saldosAlCierre(saldos, cierre) {
+  const orden = [...saldos].sort((a, b) => (a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0)).filter(x => x.fecha <= cierre);
+  if (!orden.length) return null;   // otorgado despues del cierre
+  const cuotas = orden.slice(1).map((x, i) => ({ fecha: x.fecha, pagado: x.pagado, capital: r2(orden[i].saldo - x.saldo),
+    interes: x.interes == null ? null : x.interes, saldo: x.saldo, obs: x.interes == null ? 'Según el banco; interés e impuestos sin separar' : 'Según el banco' }));
+  return { capital: orden[orden.length - 1].saldo, cuotas };
+}
+
+module.exports = { saldosAlCierre, num, iso, ddmm, pesos, r2, cuotasDe, analizar, alCierre };

@@ -431,6 +431,16 @@ function controlar(resultados, alcance) {
         p.cuotas.push(...a.cuotas.filter(q => q.fecha > inicio).map(({ n, ...q }) => ({ banco: c.banco, nro: c.prestamo, ...q })));
         continue;
       }
+      // Banco sin plan de cuotas pero con el saldo despues de cada pago (BBVA y Santander, leidos por Chrome).
+      if (leido && leido.saldos && leido.saldos.length) {
+        const al = cierre.saldosAlCierre(leido.saldos, CIERRE);
+        if (!al) continue;
+        const temprano = leidos[c.banco].leida_el.slice(0, 10) < CIERRE;
+        p.vigentes.push({ ...base, importe: leido.saldos[0].saldo, tna, capital: al.capital, provisorio: temprano, pagas: String(al.cuotas.length),
+          obs: temprano ? 'Leído antes del cierre: pueden faltar pagos' : 'Pagos y saldo según la pantalla del banco' });
+        p.cuotas.push(...al.cuotas.filter(q => q.fecha > inicio).map(q => ({ banco: c.banco, nro: c.prestamo, ...q })));
+        continue;
+      }
       const pagos = g ? g.pagos.filter(x => x.fecha <= CIERRE) : [];
       const enPlazo = pagos.filter(x => x.fecha > inicio);
       // Sin pantalla del banco solo se conoce el capital si todavia no se pago ninguna cuota.
@@ -510,11 +520,13 @@ function planilla(todas) {
   }
   if (_browser) await _browser.close().catch(() => {});
 
-  // Bancos donde el script no entra: que la planilla lo diga, en vez de no nombrarlos.
+  // Bancos donde el script no entra: vale lo leido por Chrome (JSON con el mismo formato en la
+  // carpeta de salida); lo que no se leyo, que la planilla lo diga en vez de no nombrarlo.
   if (todosLosBancos) {
+    const aMano = lecturasPrevias(DIAS_LECTURA);
     for (const banco of bancos.bancos.map(b => bancos.canonico(b)).filter(b => b && !prest.MODULOS[b])) {
-      const faltan = alcance.filter(s => figuraEnMaestro(s, banco));
-      if (faltan.length) resultados.push({ banco, error: null, empresas: faltan.map(s => sinLeer({ empresa: '', soc: s }, 'banco_no_cubierto', 'banco_no_cubierto', `El script no lee préstamos de ${banco}.`)) });
+      const faltan = alcance.filter(s => figuraEnMaestro(s, banco) || aMano.has(`${banco}|${s.cuit}`));
+      if (faltan.length) resultados.push({ banco, error: null, empresas: faltan.map(s => aMano.get(`${banco}|${s.cuit}`) || sinLeer({ empresa: '', soc: s }, 'banco_no_cubierto', 'banco_no_cubierto', `El script no lee préstamos de ${banco}.`)) });
     }
   }
 

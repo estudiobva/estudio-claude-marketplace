@@ -83,7 +83,7 @@ para completar y controlar.
 | Provincia | OK, una sola empresa. Sin plan de cuotas online; contrato mutuo da error 500 del banco. |
 | Hipotecario | Sin navegación: el usuario del estudio no tiene sección de préstamos. |
 | Galicia | OK, 58 empresas con un solo login (`--entrar-con`). Lee los datos que el banco manda en JSON: saldo, tasa y plan completo con capital, interés e IVA, más el PDF del banco. No trae la fecha de otorgamiento (sale del extracto). En el menú del préstamo también está "Pagar": el script solo toca "Mostrar detalle". La clave vence por empresa: si el usuario general la tiene vencida en una, prueba UNA vez el usuario propio de la sociedad (lista A-C) y no repite mientras la planilla de claves no cambie; si tampoco entra, queda `no_leida` (no es "sin préstamos"). |
-| BBVA, Comafi, Santander | Sin navegación: bloquean el navegador automatizado. Leerlos con Claude in Chrome; lo que figure en los extractos sale igual en el control. |
+| BBVA, Comafi, Santander | Sin navegación: bloquean el navegador automatizado. Scripts para la sesión abierta por la persona: `navegador/prestamos-bbva.js` y `navegador/prestamos-santander.js`, en tandas de 10; Comafi muestra todas las empresas juntas en Consolidado → Empresas Relacionadas. Lo leído se guarda como `cuadro-marcha-<fecha>.json` en la carpeta de salida (mismo formato, con `saldos` por pago) y el script lo toma solo. Leerlos con Claude in Chrome; lo que figure en los extractos sale igual en el control. |
 
 Para sumar un banco: `lib/prestamos/<banco>.js` (ver `lib/prestamos/index.js`) y relevar con `--relevar`.
 
