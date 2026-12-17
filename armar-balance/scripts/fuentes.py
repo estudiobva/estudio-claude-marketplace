@@ -206,6 +206,9 @@ def clasificar_maestro(cuit):
     return CUENTA_A_EERR[c], cuenta, estado
 
 
+# Puntos de venta que facturan alquiler aunque el proveedor sea de mercadería (nota del 03/12/2026: Lumarle PV 4).
+# Solo comprobantes con neto gravado: el alquiler lleva IVA; una NC exenta de medicamentos en ese PV sigue siendo mercadería.
+PV_ALQUILER = {("33708164149", 4)}
 CUIT_LOCADORES = set()  # CUIT de los locadores de la sociedad (alquileres.leer); los completa configurar_alquileres()
 ALQ = None
 
@@ -274,7 +277,11 @@ def leer_papel_compras(path):
             cuenta = f"(sin Maestro) {vieja or '-'}"
             avisos.append(f"{prov} ({r[icuit]}): no está en el Maestro → {concepto} por la clasificación del papel")
         cu = _re.sub(r"\D", "", str(r[icuit]))
-        if cu in CUIT_LOCADORES and not concepto.startswith("EXCLUIDO"):  # locador de la sociedad: es alquiler aunque el Maestro diga otra cosa
+        pv = _re.sub(r"\D", "", str(r[h["PUNTO DE VENTA"]] or "")) if "PUNTO DE VENTA" in h else ""
+        if (cu, int(pv or 0)) in PV_ALQUILER and abs(neto) > 0.005:
+            # clave propia: no se mezcla con la mercadería del mismo CUIT; alquileres.asignar_pv la une a su locador de la planilla
+            concepto, cuenta, prov, cu = "ALQUILERES", f"Alquileres (punto de venta {int(pv)})", f"{prov} (PV {int(pv)})", f"{cu} PV {int(pv)}"
+        elif cu in CUIT_LOCADORES and not concepto.startswith("EXCLUIDO"):  # locador de la sociedad: es alquiler aunque el Maestro diga otra cosa
             concepto = "ALQUILERES"
         out.append((concepto, costo, prov, cuenta, cu, g(r, "IMPORTE TOTAL")))
     return out, "; ".join(sorted(set(avisos))), total
