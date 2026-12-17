@@ -491,7 +491,15 @@ for x in CFG.get("cargas_manuales", []):
     if f_ is None or i_ is None:
         raise SystemExit(f"cargas_manuales: no existe {x['concepto']} {x['mes']}")
     c = rr.cell(f_, 2 + i_)
-    if x.get("importe") is not None and c.value in (None, 0):
+    if x.get("reemplaza") is not None and x.get("importe") is not None:   # corrige la fuente solo mientras traiga el importe errado
+        if not (isinstance(c.value, (int, float)) and abs(c.value - x["reemplaza"]) < 1):
+            print(f"AVISO cargas_manuales: {x['concepto']} {x['mes']} ya no es {x['reemplaza']:,.2f} sino {c.value}: no se corrigió, revisar", file=sys.stderr)
+            c.comment = Comment(f"REVISAR: la fuente cambió, no se aplicó la corrección. {x.get('nota') or ''}", "armar-balance")
+            continue
+        c.value, c.fill = x["importe"], COLOR_AUTO
+        MANUAL_USADAS.append(x)
+        c.comment = Comment(x.get("nota") or "Corregido a mano", "armar-balance")
+    elif x.get("importe") is not None and c.value in (None, 0):
         num(c)
         c.value = x["importe"]
         c.fill = COLOR_AUTO

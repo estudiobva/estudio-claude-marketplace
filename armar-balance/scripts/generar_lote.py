@@ -27,3 +27,6 @@ for cf in cfgs:
     out = os.path.join(dest, f"BALANCE {C.strftime('%d-%m-%Y')} - {c['nombre']} - PROTOTIPO.xlsx")
     r = subprocess.run([sys.executable, os.path.join(AQUI, "armar_balance.py"), out, cf], capture_output=True, text=True)
     print(("OK  " if r.returncode == 0 else "ERR ") + c["nombre"], "" if r.returncode == 0 else r.stderr.strip().splitlines()[-1])
+    for a in r.stderr.splitlines():
+        if a.startswith("AVISO"):
+            print("   ", a)
