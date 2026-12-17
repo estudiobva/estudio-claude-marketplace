@@ -1440,7 +1440,8 @@ def bancos_carpeta():
     if os.path.isdir(d):
         for b in sorted(os.listdir(d)):
             p = os.path.join(d, b)
-            if os.path.isdir(p) and not b.startswith(("_", ".")):
+            # ni las carpetas de año (03-Bancos/2026) ni la de FCI son un banco
+            if os.path.isdir(p) and not b.startswith(("_", ".")) and not b.isdigit() and b.upper() != "FCI":
                 out[b] = sorted({x for _, ds, _ in os.walk(p) for x in ds if x.isdigit() and len(x) == 6})
     return out
 
