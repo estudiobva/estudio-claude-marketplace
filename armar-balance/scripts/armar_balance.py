@@ -191,6 +191,7 @@ for _i, _v in enumerate((PAPEL_EERR or {}).get("Seguridad e Higiene") or []):
                              f"({_v:,.2f}): no se tomó, revisar la DDJJ municipal")
         BOL["seh"][_i] = None
 PLAN_PEND, PLAN_DET, PLAN_INT = fuentes.planes()
+INTF = fuentes.intereses_fiscales()
 F931_CARGADOS = []
 F931_ULT = next(((m, x) for m in reversed(fuentes.MESES_AAAAMM) for x in [fuentes.f931(m)] if x), (None, None))
 NCR = {m: fuentes.ncr_papel(m) for m in fuentes.MESES_AAAAMM if ORIGEN.get(m, ("",))[0] == "Papel"}
@@ -291,6 +292,7 @@ LINEAS = [
     ("UNIFORMES", "Uniformes", COMPRAS, 1, "", "gc"),
     ("PUBLICIDAD COMPRAS", "Publicidad comprada (cartelería, folletos)", COMPRAS, 1, "Cuentas PUBLICIDAD del Maestro; la tasa va en Publicidad y Propaganda", "gc"),
     ("Intereses por Facilidades de Pago", "Intereses por facilidades de pago", "Mis Facilidades ARCA: cuotas pagadas, total pagado − capital, con el resarcitorio de las pagadas fuera de término (0 - ESTUDIO/INFORME_PLANES_FACILIDADES, hojas DETALLE CUOTAS y DETALLE CERRADOS)", 2, (f"PROVISORIO: informe al {(fuentes.PLANES_INT_FECHA or fuentes.PLANES_FECHA):%d/%m/%Y}; faltan las cuotas posteriores y los planes de ARBA. " + ("FALTAN los planes cancelados y caducos: volver a correr planes-facilidades-arca" if fuentes.PLANES_CERRADOS is None else "Incluye planes cancelados/caducos: " + "; ".join(fuentes.PLANES_CERRADOS) if fuentes.PLANES_CERRADOS else "Sin planes cancelados ni caducos con cuotas en el ejercicio") + (". Incluye intereses por pago fuera de término: " + "; ".join(fuentes.PLANES_TARDE) if fuentes.PLANES_TARDE else "")) if fuentes.PLANES_FECHA else "PROVISORIO: sin informe de planes", "planes"),
+    ("INTERESES FISCALES", "Intereses fiscales", "Resarcitorios de ARCA: incluidos en el capital de planes hechos en el ejercicio (Mis Facilidades), pagados por VEP y compensados (SCT). Planilla 'Intereses fiscales' de la carpeta del cierre", 1, "Reunión 15/12, regla del 17/12. " + ("; ".join(INTF["notas"]) if INTF["notas"] else "Sin resarcitorios en lo relevado") + ("" if INTF["sct"] else ". FALTA la planilla con el SCT de la sociedad") + ("" if fuentes.PLANES else ". FALTAN los planes: Mis Facilidades sin relevar") + ". No incluye intereses de ARBA ni AGIP. Lo pendiente de pago en el SCT no va a resultados", "intfis"),
     ("Indemnización por Despido", "Indemnización por despido", "Pedido al cliente (liquidación final)", 3, "", "gasto"),
     ("AMORTIZACION", "Amortización bienes de uso", "Anexo 1 (amortización del ejercicio)", 4, "Sale del Anexo 1", "amort"),
 ]
@@ -469,6 +471,10 @@ for e, n, f, fa, o, t in LINEAS:
                 pintar_nivel(fila - 1, i, niv[i])
     elif t == "planes":
         rr_linea(n, PLAN_INT, f, fa, o)
+    elif t == "intfis":
+        rr_linea(n, INTF["meses"], f, fa, o)
+        if INTF["sct"] and fuentes.PLANES:
+            SIN_FALTA.update((fila - 1, i) for i in range(HASTA) if not INTF["meses"][i])   # todo leído: vacío = no hubo
     elif t == "matr":
         rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(MATR)], f, fa, o)
     elif t == "sind":
@@ -1041,6 +1047,7 @@ MAPA = {
     "Intereses de Prestamos": "Intereses",
     "Intereses por descubierto": "Intereses",
     "Intereses por facilidades de pago": "Intereses",
+    "Intereses fiscales": "Intereses",
     "Comisiones de tarjetas": "Comisiones de tarjetas",
     "Gastos de tarjetas": "Comisiones de tarjetas",
     "Comisiones de Mercado Libre": "Comisiones de tarjetas",
@@ -1075,7 +1082,7 @@ encabezado(cl, 5, ["Línea del Resumen de Resultados", "Cuenta del Anexo 2", "To
                    "Cuenta del Anexo 2", f"Adm. {A_ANT}", f"Comerc. {A_ANT}", f"Financ. {A_ANT}", f"Total {A_ANT}", "% Adm.", "% Com.", "% Fin."])
 r = 6
 for e, n, f, fa, o, t in LINEAS:
-    if t not in ("pres", "alq", "exp", "agua", "gasto", "gc", "matr", "sind", "muni", "banco", "descub", "planes", "amort", "boleta"):
+    if t not in ("pres", "alq", "exp", "agua", "gasto", "gc", "matr", "sind", "muni", "banco", "descub", "planes", "intfis", "amort", "boleta"):
         continue
     m = MAPA.get(n, "")
     obs = ""
@@ -1692,6 +1699,8 @@ r += 1
 og.cell(r, 1, "FCI (rendimiento y saldos): " + (os.path.basename(FCIB_ARCH) if FCIB_ARCH else "sin Cuadro FCI banco"))
 r += 1
 og.cell(r, 1, f"Planes de facilidades ARCA: {os.path.basename(fuentes.PLANES or '(sin informe)')} (hojas PLANES VIGENTES y DETALLE CUOTAS)")
+r += 1
+og.cell(r, 1, f"Intereses fiscales: {os.path.basename(INTF['archivo']) if INTF['archivo'] else 'SCT sin leer (falta la planilla Intereses fiscales del cierre)'}. " + "; ".join(INTF["notas"]))
 
 # ============================================================ Ajuste por inflación contable (reunión 15/12/2026)
 import ajuste_inflacion

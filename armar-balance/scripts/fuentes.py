@@ -1495,6 +1495,41 @@ def planes():
     return pend, det, [inter.get(m) for m in MESES_AAAAMM]
 
 
+def intereses_fiscales():
+    """Línea "Intereses fiscales" (reunión 15/12/2026, regla corregida el 17/12): resarcitorios de ARCA del ejercicio, por mes,
+    de la planilla "Intereses fiscales*.xlsx" de la carpeta Cierre MM-AAAA (hoja Detalle):
+      1. dentro del capital de planes consolidados en el ejercicio: completo, en el mes en que se hace el plan
+      2. pagados por VEP (SCT, subconcepto del comprobante)
+      3. compensados en el SCT
+    Las cuotas de planes pagadas fuera de término son interés financiero: quedan en Intereses por facilidades de pago (planes()).
+    Lo pendiente en el SCT y los punitorios no entran: la planilla los muestra aparte. Devuelve {meses, sct, archivo, notas}; sct=False = la sociedad no está leída en la planilla."""
+    meses, notas, arch = [0.0] * len(MESES_AAAAMM), [], None
+    cierre = f"Cierre {MESES_AAAAMM[-1][4:]}-{MESES_AAAAMM[-1][:4]}"
+    fs = glob.glob(os.path.join(var("BVA_INTERESES_FISCALES_DIR") or os.path.join(EERR_2026, cierre), "Intereses fiscales*.xlsx"))
+    for f in sorted(fs):
+        wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
+        if not {"Resumen", "Detalle"} <= set(wb.sheetnames):
+            continue
+        filas = [r for r in wb["Resumen"].iter_rows(values_only=True) if r and str(r[1]) == CUIT]
+        if not filas or str(filas[0][2]).upper() != "SI":
+            continue
+        arch, det = f, collections.defaultdict(float)
+        for k, r in enumerate(wb["Detalle"].iter_rows(values_only=True), 1):
+            if not r or str(r[1]) != CUIT or str(r[3]) not in MESES_AAAAMM or str(r[4])[:1] not in "123":
+                continue
+            if isinstance(r[9], (int, float)) and r[9]:
+                i = MESES_AAAAMM.index(str(r[3]))
+                VINCULO.setdefault(("INTERESES FISCALES", i), (f, f"'Detalle'!J{k}"))
+                meses[i] += r[9]
+                det[str(r[4])] += r[9]
+        notas += [f"{c[3:].strip()}: {v:,.2f}" for c, v in sorted(det.items())]
+        al = [r for r in (wb["Alertas"].iter_rows(values_only=True) if "Alertas" in wb.sheetnames else []) if r and str(r[1]) == CUIT and r[2] != "Excluido"]
+        if al:
+            notas.append("REVISAR (hoja Alertas de la planilla): " + "; ".join(f"{r[2]}: {r[3]}" for r in al))
+        break
+    return {"meses": [round(v, 2) or None for v in meses], "sct": bool(arch), "archivo": arch, "notas": notas}
+
+
 
 
 def f931(aaaamm):
