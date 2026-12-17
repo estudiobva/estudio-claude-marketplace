@@ -373,6 +373,13 @@ def leer_f931(ruta):
                  c351=g(r'Contribuciones S\.S\. a pagar\s+' + N), c352=g(r'Contribuciones O\.S\. a pagar\s+' + N),
                  c312=g(r'L\.R\.T\. total a pagar\s+' + N), c028=g(r'S\.C\.V\.O\. a Pagar:\s*' + N),
                  fuente='secciones I, II y VI (rectificativa con la VIII en cero)')
+    # ART: 'L.R.T. total a pagar' (sección VI), no el 312 de la sección VIII, que es lo que se ingresa (acuerdo del 15/12/2026)
+    lrt = g(r'L\.R\.T\. total a pagar\s+' + N)
+    if lrt is not None: d['c312'] = lrt
+    # Contribuciones ANTES de retenciones: 'Subtotal contribuciones' (secciones I y II), acuerdo del 01/12/2026; sin subtotal, la VIII
+    for k, o in (('c351', 'S'), ('c352', 'O')):
+        st = g(rf'Subtotal contribuciones {o}\.S\.\s+' + N)
+        if st is not None: d[k] = st
     return d
 
 

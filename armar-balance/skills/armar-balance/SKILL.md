@@ -53,7 +53,7 @@ Muestra por Balance: ventas, gastos, resultado, `ESP25dif` (el comparativo cuadr
   - Copias y reimpresiones: vale la de vencimiento más nuevo (con recargos). Se descartan, con aviso, las boletas de otra cuenta municipal (archivadas en la sociedad equivocada) y la S&H de más de 5 veces el papel (DDJJ municipal con los decimales corridos).
   - Cada importe se controla contra el código de barras. Las boletas impresas como imagen se leen con el OCR de macOS y el texto queda en `Config Balance/boletas/boletas-leidas-ocr.json`: en Windows se usa lo ya leído en una Mac; si falta, avisa.
   - Hoja **'Tasas municipales'**: boleta contra papel por mes (OK, DISTINTO, FALTA BOLETA, SIN PAPEL, BOLETA DUDOSA), con vínculo al PDF, y dos controles en 'Controles'. i.4 (tasas a pagar) = lo devengado hasta el corte que vence después.
-- **Sueldos (desde 0.5.7):** todos los meses salen del F.931 (02-Sueldos y F.931/AAAA): remuneración con ART + contribuciones 351/352 ANTES de retenciones (Subtotal contribuciones S.S./O.S., secciones I y II, mismo criterio que f931-sueldos) + 312 + 028. Las cargas sociales a pagar del patrimonial siguen con lo que se ingresa (sección VIII). Sin F.931 en la unidad, el mes queda vacío.
+- **Sueldos (desde 0.5.7):** todos los meses salen del F.931 (02-Sueldos y F.931/AAAA): remuneración con ART + contribuciones 351/352 ANTES de retenciones (Subtotal contribuciones S.S./O.S., secciones I y II, mismo criterio que f931-sueldos) + L.R.T. total a pagar (sección VI, desde 0.5.23; antes el 312 de la sección VIII, que puede ser menor) + 028. Las cargas sociales a pagar del patrimonial siguen con lo que se ingresa (sección VIII). Sin F.931 en la unidad, el mes queda vacío.
 - **T&S Gastos Varios:** no se importa entero; solo conceptos puntuales (Matrícula del Colegio, FATFA, OSPF y ADEF). Otros (ABL, Metrogas fuera de compras) se agregan cuando el equipo arme el mapeo SETI → línea del EERR.
 
 ### Saldos que se cargan en el config (desde 0.5.0)
@@ -75,7 +75,7 @@ Muestra por Balance: ventas, gastos, resultado, `ESP25dif` (el comparativo cuadr
 ### Préstamos y cargas a mano (desde 0.5.21)
 
 - **Préstamos**: el config lleva `prestamos.vigentes` (capital al cierre por préstamo) y `prestamos.cuotas` (cada cuota pagada, con `interes`). El interés va a Intereses de Prestamos en el mes de pago, sin IVA, percepciones ni seguro; `interes: null` deja el mes en rojo. Todo se ve en la hoja 'Préstamos'. BBVA: interés = saldo anterior × tasa / 12 (cuota pura constante). **Mirar siempre los extractos además de la pantalla**: los préstamos BBVA de octubre y noviembre no figuraban en Préstamos online (`ACRED.PRESTAMO` / `DEBITO CUOTA`).
-- **`cargas_manuales`** (config): `[{concepto, mes: AAAAMM, importe, nota}]`. Conserva al regenerar lo que el equipo cargó a mano, solo si la fuente no trae dato. Antes de pisar un Balance, compararlo con el nuevo y pasar acá las cargas manuales.
+- **`cargas_manuales`** (config): `[{concepto, mes: AAAAMM, importe, nota}]`. Conserva al regenerar lo que el equipo cargó a mano, solo si la fuente no trae dato. Antes de pisar un Balance, compararlo con el nuevo y pasar acá las cargas manuales. Con `reemplaza: <importe de la fuente>` corrige un importe mal cargado en la fuente (por ejemplo, una cuota duplicada en Zetti); si la fuente cambia, no corrige y avisa.
 
 ### Ajuste por inflación contable (desde 0.5.21, reunión del 15/12)
 

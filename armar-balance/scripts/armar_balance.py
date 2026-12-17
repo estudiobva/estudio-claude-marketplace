@@ -379,7 +379,7 @@ for e, n, f, fa, o, t in LINEAS:
                 else:
                     vals[i] = None
                     del_eerr.append(MESES[i])
-            o = (f"F.931 (remuneración con ART + contribuciones 351/352 sin restar retenciones + 312 + 028): {len(F931_CARGADOS)} meses"
+            o = (f"F.931 (remuneración con ART + contribuciones 351/352 sin restar retenciones + L.R.T. total a pagar + 028): {len(F931_CARGADOS)} meses"
                  + (f"; retenciones S.S./O.S. no restadas en total {ret_tot:,.2f}" if ret_tot else "")
                  + (f". Sin F.931 en la unidad: {', '.join(del_eerr)}" if del_eerr else "")
                  + f". Cargado hasta {MESES[HASTA - 1]}; sindicatos en su línea; falta la información de SETI")
@@ -491,7 +491,15 @@ for x in CFG.get("cargas_manuales", []):
     if f_ is None or i_ is None:
         raise SystemExit(f"cargas_manuales: no existe {x['concepto']} {x['mes']}")
     c = rr.cell(f_, 2 + i_)
-    if x.get("importe") is not None and c.value in (None, 0):
+    if x.get("reemplaza") is not None and x.get("importe") is not None:   # corrige la fuente solo mientras traiga el importe errado
+        if not (isinstance(c.value, (int, float)) and abs(c.value - x["reemplaza"]) < 1):
+            print(f"AVISO cargas_manuales: {x['concepto']} {x['mes']} ya no es {x['reemplaza']:,.2f} sino {c.value}: no se corrigió, revisar", file=sys.stderr)
+            c.comment = Comment(f"REVISAR: la fuente cambió, no se aplicó la corrección. {x.get('nota') or ''}", "armar-balance")
+            continue
+        c.value, c.fill = x["importe"], COLOR_AUTO
+        MANUAL_USADAS.append(x)
+        c.comment = Comment(x.get("nota") or "Corregido a mano", "armar-balance")
+    elif x.get("importe") is not None and c.value in (None, 0):
         num(c)
         c.value = x["importe"]
         c.fill = COLOR_AUTO
@@ -1374,14 +1382,14 @@ if PRES.get("vigentes") or PRES_CUOTAS:
 su = wb.create_sheet("Sueldos")
 su["A1"] = "Respaldo: F.931 por mes (02-Sueldos y F.931/AAAA). Contribuciones antes de retenciones (Subtotal), acuerdo 01/12."
 su["A1"].font = NOTA
-encabezado(su, 3, ["Mes", "Archivo", "Remun. con ART", "351 (subtotal)", "352 (subtotal)", "312 L.R.T.", "028 Seguro de vida",
+encabezado(su, 3, ["Mes", "Archivo", "Remun. con ART", "351 (subtotal)", "352 (subtotal)", "L.R.T. total a pagar (VI)", "028 Seguro de vida",
                    "Retenciones S.S.", "Retenciones O.S.", "Costo del Balance", "Empleados"])
 for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]):
     x = fuentes.f931(m)
     if not x:
         continue
     _r = su.max_row + 1
-    for j, v in enumerate([MESES[i], x["archivo"], x["rem_art"], x["c351_bal"], x["c352_bal"], x["c312"], x["c028"],
+    for j, v in enumerate([MESES[i], x["archivo"], x["rem_art"], x["c351_bal"], x["c352_bal"], x["c312_bal"], x["c028"],
                            x.get("ret_ss"), x.get("ret_os"), x["costo_eerr"], x.get("empleados")]):
         c = su.cell(_r, 1 + j, v)
         if isinstance(v, float):

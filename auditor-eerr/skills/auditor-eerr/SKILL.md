@@ -75,7 +75,7 @@ estado, observaciones y última auditoría. A la derecha, el historial de cada e
 10. Compras clasificadas por cuenta = Portal IVA compras sin las NCR que eliminó la conciliación; cada rubro llega a su fila; proveedores sin
     clasificar o reclasificados en el Maestro; peso de GASTOS VARIOS. Desde 1.3.1: **NCR dentro de las compras** (rojo) si el EERR se armó
     con un libro que todavía tiene las NCR conciliadas (el CMV queda subvaluado en ese importe; rehacer el mes con armado-eerr --pisar).
-11. Sueldos vs F.931 (remuneraciones + 351 + 352 + 312 + 028); costo laboral / ventas.
+11. Sueldos vs F.931 (remuneraciones + 351 + 352 sin restar retenciones + L.R.T. total a pagar + 028); costo laboral / ventas.
 12. IIBB vs impuesto determinado de la DJ de ARBA; alícuota efectiva 1,5–5%. La DJ se reconoce con cualquiera de los nombres que usa el
     equipo (`AAAAMM-IIBB-DJ-`, `-IIBB-DDJJ-`, `-IIBB-DDJJRECT1-`, `-iibb-djr1-`, `AAAAMM-dj-iibb-`…); manda la rectificativa de número más alto.
 13. IVA prorrateo vs la hoja de control "IVA prorrateo".
