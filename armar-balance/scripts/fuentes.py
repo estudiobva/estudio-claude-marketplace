@@ -1133,6 +1133,7 @@ def _figura(f, cuit):
 PLANES = PLANES_FECHA = PLANES_CORTE = None
 PLANES_SALTEADOS = []  # informes más nuevos en los que la sociedad no quedó relevada
 PLANES_INT_FECHA = None  # hasta qué fecha llegan las cuotas pagadas (informe más nuevo que trae la sociedad)
+PLANES_TARDE = []  # cuotas del ejercicio pagadas fuera de término: interés resarcitorio incluido en los intereses
 PLANES_CERRADOS = []  # detalle de los planes cancelados/caducos usados; None = ningún informe los trae
 
 
@@ -1164,6 +1165,14 @@ def _relevados():
     return [f for f in _informes_planes() if CUIT and _relevada(f, CUIT)]
 
 
+def _interes_cuota(r):
+    """(interés de la cuota pagada, parte que es resarcitorio por pago fuera de término). Interés = total pagado − capital;
+    si el informe no trae el total pagado, el total al 1° vencimiento."""
+    tarde = round((r[8] or 0) - (r[4] or 0), 2) if isinstance(r[8], (int, float)) else 0.0
+    tarde = max(tarde, 0.0)
+    return (r[4] or 0) - (r[3] or 0) + tarde, tarde
+
+
 def planes():
     """Planes de facilidades ARCA: capital pendiente (sin intereses futuros) del informe elegido e intereses pagados
     por mes juntando las cuotas pagadas de TODOS los informes que traen la sociedad (sin repetir plan y cuota), para
@@ -1171,8 +1180,8 @@ def planes():
     además los planes cancelados, caducos y reformulados (PLANES CERRADOS y DETALLE CERRADOS): suman sus intereses y, si un
     plan cancelado tenía cuotas pagadas después del cierre, ese capital era deuda al cierre. De un caduco o reformulado con
     capital sin pagar no se sabe la fecha de caída: no suma al saldo, se avisa en el detalle."""
-    global PLANES_INT_FECHA, PLANES_CERRADOS
-    PLANES_INT_FECHA, PLANES_CERRADOS = None, None
+    global PLANES_INT_FECHA, PLANES_CERRADOS, PLANES_TARDE
+    PLANES_INT_FECHA, PLANES_CERRADOS, PLANES_TARDE = None, None, []
     if not PLANES:
         return 0.0, [], [None] * len(MESES_AAAAMM)
     wb = openpyxl.load_workbook(PLANES, read_only=True, data_only=True)
@@ -1218,7 +1227,7 @@ def planes():
                 cerr_vistos.add(p[2])
                 cuo = [r for r in fcerr if r and r[1] == p[2]]
                 pag = [r for r in cuo if r[6] == "Pagada" and hasattr(r[7], "date")]
-                ej = sum((r[4] or 0) - (r[3] or 0) for r in pag if inicio <= r[7].date() <= cierre)
+                ej = sum(_interes_cuota(r)[0] for r in pag if inicio <= r[7].date() <= cierre)
                 if any(inicio <= r[7].date() <= cierre for r in pag):
                     PLANES_CERRADOS.append(f"{p[2]} ({p[7]}): {ej:,.2f}")
                 presentado = hasattr(p[3], "date") and p[3].date() <= cierre
@@ -1232,7 +1241,10 @@ def planes():
         for r in filas:
             if r and r[1] in ids and r[6] == "Pagada" and hasattr(r[7], "strftime") and (r[1], str(r[2])) not in vistas:
                 vistas.add((r[1], str(r[2])))
-                inter[r[7].strftime("%Y%m")] += (r[4] or 0) - (r[3] or 0)
+                total, tarde = _interes_cuota(r)
+                inter[r[7].strftime("%Y%m")] += total
+                if tarde and inicio <= r[7].date() <= cierre:
+                    PLANES_TARDE.append(f"{r[1]} cuota {r[2]} ({r[7]:%d/%m/%Y}): {tarde:,.2f}")
     return pend, det, [inter.get(m) for m in MESES_AAAAMM]
 
 
