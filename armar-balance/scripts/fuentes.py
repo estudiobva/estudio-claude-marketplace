@@ -178,6 +178,7 @@ CUENTA_A_EERR = {
     # la Cámara Argentina de Farmacias (cuota) tiene su propia línea en el Balance
     "COMISIONES OBRA SOCIAL": "CAMARA", "MATRICULA COLEGIO FARMACEUTICOS": "CAMARA",
 }
+EXCL_BANCO = "EXCLUIDO - FACTURA DEL BANCO (ya está en el extracto)"
 EXCL_BLOQ, EXCL_BU = "EXCLUIDO - PROVEEDOR BLOQUEADO", "EXCLUIDO - BIEN DE USO"
 MAESTRO_PATH = os.path.join(ESTUDIO, "Maestro de Proveedores.xlsx")
 _MAESTRO = None
@@ -820,6 +821,18 @@ def municipal_mes():
 # (el del nombre del archivo, criterio de extractico); en los archivos de varios meses (--unico), el de cada movimiento.
 _DEP_RE = _re.compile(r"^extractos_(.+?)_(20\d{4})(?:_a_(20\d{4}))?(?:_cta[^-]*)?-depurados\.xlsx$", _re.I)
 GB_IMPUTACIONES = ("comisiones y gastos",)
+# Interés por descubierto / adelanto en cuenta (17/12/2026). Hipotecario: 'N/D - INTER.ADEL.CC S/ACUERD' figura como
+# Proveedores en los extractos depurados antes de la corrección del diccionario de extractico: se reconoce por el concepto.
+_INT_DESC = _re.compile(r"INTER\.?\s*ADEL|INTERES\w*\s+(?:POR\s+)?(?:DESCUBIERTO|SALDO\s+DEUDOR)", _re.I)
+_CACHE_EXTR = {}
+
+
+def _es_gasto_banco(im, desc):
+    return im in GB_IMPUTACIONES
+
+
+def _es_interes_banco(im, desc):
+    return im == "intereses" or bool(_INT_DESC.search(_sin_tildes(str(desc or ""))))
 
 
 def _carpetas_bancos():
@@ -857,6 +870,22 @@ _BANCOS_TXT = (("galicia", "GALICIA"), ("comafi", "COMAFI"), ("santander", "SANT
                ("patagonia", "PATAGONIA"), ("provincia", "PROVINCIA"), ("credicoop", "CREDICOOP"), ("icbc", "ICBC"))
 
 
+def _fecha_de(v):
+    """date de una fecha de extracto (None si no se entiende)."""
+    if hasattr(v, "year") and hasattr(v, "month"):
+        return date(v.year, v.month, v.day)
+    t = str(v or "").strip()
+    m = _re.match(r"(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})\b", t)
+    d = (int(m.group(3)) + (2000 if len(m.group(3)) == 2 else 0), int(m.group(2)), int(m.group(1))) if m else None
+    if not d:
+        m = _re.match(r"(\d{4})-(\d{2})-(\d{2})", t)
+        d = tuple(int(x) for x in m.groups()) if m else None
+    try:
+        return date(*d) if d else None
+    except ValueError:
+        return None
+
+
 def _banco_txt(texto):
     t = unicodedata.normalize("NFD", texto or "").encode("ascii", "ignore").decode().lower()
     return next((b for k, b in _BANCOS_TXT if k in t), None)
@@ -868,8 +897,10 @@ def _cta(texto):
 
 
 def _hojas_extracto(ruta):
-    """[(hoja, cuenta, [(mes, importe, imputacion)])] de las hojas con el formato de extractico
+    """[(hoja, cuenta, [(mes, importe, imputacion, descripcion, fecha, saldo)])] de las hojas con el formato de extractico
     (encabezado con fecha, importe e imputacion), cualquiera sea el nombre del archivo o de la hoja."""
+    if ruta in _CACHE_EXTR:
+        return _CACHE_EXTR[ruta]
     wb = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
     out = []
     try:
@@ -879,21 +910,34 @@ def _hojas_extracto(ruta):
             if not {"importe", "imputacion", "fecha"} <= set(hdr):
                 continue
             ci, cm, cf = hdr.index("importe"), hdr.index("imputacion"), hdr.index("fecha")
+            cd, cs = (hdr.index(k) if k in hdr else None for k in ("descripcion", "saldo"))
             movs = []
             for r in filas:
                 if not r or len(r) <= max(ci, cm, cf):
                     continue
                 x = _mes_de(r[cf])
                 if x:
-                    movs.append((x, r[ci], str(r[cm] or "").strip().lower()))
+                    movs.append((x, r[ci], str(r[cm] or "").strip().lower(), r[cd] if cd is not None else "",
+                                 _fecha_de(r[cf]), r[cs] if cs is not None and cs < len(r) else None))
             out.append((ws.title, _cta(ws.title), movs))
     finally:
         wb.close()
+    _CACHE_EXTR[ruta] = out
     return out
 
 
 def gastos_bancarios():
-    """Comisiones y gastos por mes desde los extractos depurados con extractico.
+    """Comisiones y gastos por mes. Ver _de_extractos."""
+    return _de_extractos(_es_gasto_banco, "BANCO")
+
+
+def intereses_descubierto():
+    """Intereses por descubierto por mes, de los mismos extractos (17/12/2026). Ver _de_extractos."""
+    return _de_extractos(_es_interes_banco, "DESCUB")
+
+
+def _de_extractos(elige, clave):
+    """Suma por mes los movimientos que 'elige' de los extractos depurados con extractico.
     Devuelve (total por mes [12], {banco: set(meses con extracto)}, {banco: [12] gasto}, notas).
 
     Desde la 0.5.19 (pedido de Victoria, 15/12/2026) reconoce el extracto por su CONTENIDO y no solo por el
@@ -915,7 +959,7 @@ def gastos_bancarios():
         tot[i] = tot[i] or 0.0
         por.setdefault(banco, [None] * n)
         por[banco][i] = por[banco][i] or 0.0
-        VINCULO.setdefault(("BANCO", i), (ruta, celda))
+        VINCULO.setdefault((clave, i), (ruta, celda))
         if imp_ is not None:
             tot[i] -= imp_
             por[banco][i] -= imp_
@@ -934,8 +978,10 @@ def gastos_bancarios():
                     estandar.append((ruta, m))
                 elif not any(k in f.lower() for k in _NO_EXTRACTO):
                     otros.append(ruta)
-        # 1) nombre estandar de extractico: el mes es el periodo del nombre
-        for ruta, m in estandar:
+        # 1) nombre estandar de extractico: el mes es el periodo del nombre. Primero los de un mes; el de un rango
+        # (AAAAMM_a_AAAAMM) solo aporta los meses que no tienen su archivo mensual de la MISMA cuenta (17/12/2026:
+        # una sociedad tenía los dos y el gasto se sumaba dos veces)
+        for ruta, m in sorted(estandar, key=lambda y: bool(y[1].group(3))):
             a, z = m.group(2), m.group(3)
             try:
                 hojas = [h for h in _hojas_extracto(ruta) if h[0] == "Extractos"]
@@ -944,16 +990,16 @@ def gastos_bancarios():
             if not hojas:
                 continue
             cta = _cta(os.path.basename(ruta))
-            rango = [x for x in MESES_AAAAMM if a <= x <= (z or a)]
+            rango = [x for x in MESES_AAAAMM if a <= x <= (z or a) and not (z and x in usados.get((banco, cta), ()))]
             for x in rango:
                 cubre.setdefault(banco, set()).add(x)
                 usados.setdefault((banco, cta), set()).add(x)
                 sumar(banco, x, None, ruta, "'Extractos'!A1")
-            for x_mov, imp_, im in hojas[0][2]:
-                if im not in GB_IMPUTACIONES or not isinstance(imp_, (int, float)):
+            for x_mov, imp_, im, desc, *_ in hojas[0][2]:
+                if not elige(im, desc) or not isinstance(imp_, (int, float)):
                     continue
                 x = x_mov if z else a
-                if x in MESES_AAAAMM:
+                if x in MESES_AAAAMM and (not z or x in rango):
                     sumar(banco, x, imp_, ruta, "'Extractos'!A1")
         # 2) otros nombres: reconocidos por el contenido, mes de cada movimiento, sin repetir meses ya cubiertos
         for ruta in sorted(otros, key=lambda r: -os.path.getmtime(r)):
@@ -974,11 +1020,11 @@ def gastos_bancarios():
             nuevos = set()
             for hoja, cta_h, movs in [h for h in hojas if h[0] == "Extractos"]:
                 cta = cta_h or _cta(os.path.relpath(ruta, bp))
-                meses = {x for x, _, _ in movs if x in MESES_AAAAMM and not tomado(banco, cta, x)}
+                meses = {x for x, *_ in movs if x in MESES_AAAAMM and not tomado(banco, cta, x)}
                 for x in meses:
                     sumar(banco, x, None, ruta, f"'{hoja}'!A1")
-                for x, imp_, im in movs:
-                    if x in meses and im in GB_IMPUTACIONES and isinstance(imp_, (int, float)):
+                for x, imp_, im, desc, *_ in movs:
+                    if x in meses and elige(im, desc) and isinstance(imp_, (int, float)):
                         sumar(banco, x, imp_, ruta, f"'{hoja}'!A1")
                 if meses:
                     usados.setdefault((banco, cta), set()).update(meses)
@@ -995,6 +1041,111 @@ def gastos_bancarios():
         notas.append("NO tomados (Excel con columnas de extracto pero sin la hoja 'Extractos' de extractico: "
                      "pasar los PDF por extractico-bva): " + "; ".join(parecidos))
     return tot, cubre, por, notas
+
+
+def facturas_banco_en_extracto(valores, cubre):
+    """Facturas del banco del libro de compras con cuenta INTERESES PAGADOS (17/12/2026): son la comisión más el interés de
+    descubierto del mes, y los dos ya salen del extracto. Con el extracto de ese banco y mes se excluyen; sin extracto quedan
+    (son el único dato). Modifica valores, DETALLE_COMPRAS y CONTROL_COMPRAS para que el control 2b siga cerrando.
+    Devuelve ([(aaaamm, proveedor, importe)] excluidas, [(aaaamm, proveedor, importe)] que quedan)."""
+    con, fuera, quedan = "Intereses de Prestamos", [], []
+    norm = lambda b: "BBVA" if b == "FRANCES" else b
+    hay = {(norm(_banco_txt(b) or b), x) for b, ms in cubre.items() for x in ms}
+    for i, m in enumerate(MESES_AAAAMM):
+        filas = DETALLE_COMPRAS.get(m, [])
+        for k, f in enumerate(filas):
+            banco = norm(_banco_txt(f[2])) if f[0] == con else None
+            if not banco:
+                continue
+            if (banco, m) not in hay:
+                quedan.append((m, f[2], f[1]))
+                continue
+            filas[k] = (EXCL_BANCO, *f[1:])
+            valores[con][i] = round(valores[con][i] - f[1], 2)
+            agg = CONTROL_COMPRAS[m][1]
+            agg[con] -= f[1]
+            agg[EXCL_BANCO] = agg.get(EXCL_BANCO, 0.0) + f[1]
+            fuera.append((m, f[2], f[1]))
+    return fuera, quedan
+
+
+def saldos_al_cierre(cierre):
+    """{banco: [(cuenta, saldo, archivo)]} según el extracto del mes del cierre: saldo del último movimiento hasta el
+    cierre. Si el saldo no coincide con el 'Saldo final s/ banco' del control, va None (a revisar)."""
+    mes, out = f"{cierre.year}{cierre.month:02d}", {}
+    for bp in _carpetas_bancos():
+        for root, dirs, files in os.walk(bp):
+            dirs[:] = [d for d in dirs if d not in ("_anteriores", "Inversiones", "FCI") and not d.startswith((".", "_"))]
+            for f in sorted(files):
+                m = _DEP_RE.match(f)
+                if not m or m.group(2) != mes or m.group(3):
+                    continue
+                ruta = os.path.join(root, f)
+                hoja = next((h for h in _hojas_extracto(ruta) if h[0] == "Extractos"), None)
+                movs = [x for x in (hoja[2] if hoja else []) if x[4] and x[4] <= cierre and isinstance(x[5], (int, float))]
+                if not movs:
+                    continue
+                saldo = movs[-1][5]
+                banco_ = _saldo_final_banco(ruta)
+                if banco_ is not None and abs(banco_ - saldo) > 0.01 and max(x[4] for x in hoja[2] if x[4]) <= cierre:
+                    saldo = None
+                out.setdefault(os.path.basename(bp).upper(), []).append((_cta(f), saldo, ruta))
+    return out
+
+
+def _saldo_final_banco(ruta):
+    """'Saldo final s/ banco' del cuadro CONTROL DE SALDOS de extractico (None si no está)."""
+    wb = openpyxl.load_workbook(ruta, read_only=True, data_only=True)
+    try:
+        col = None
+        for k, r in enumerate(wb["Extractos"].iter_rows(values_only=True, max_row=12)):
+            if col is None:
+                col = next((j for j, v in enumerate(r) if v == "Saldo final s/ banco"), None)
+            elif col < len(r) and isinstance(r[col], (int, float)):
+                return float(r[col])
+    finally:
+        wb.close()
+    return None
+
+
+def tarjetas_tys():
+    """Pago de los resúmenes de tarjeta de la sociedad (17/12/2026): lo que T&S trae como AMERICAN EXPRESS CORPORATE (hoja
+    Detalle) contra el débito del extracto por el mismo importe. Devuelve [{mes, concepto, importe, vto, estado, banco,
+    pago, dias}]; pago None = no está en los extractos. El interés en sí solo figura en el resumen de la tarjeta."""
+    deb = collections.defaultdict(list)
+    for bp in _carpetas_bancos():
+        for root, dirs, files in os.walk(bp):
+            dirs[:] = [d for d in dirs if d not in ("_anteriores", "Inversiones", "FCI") and not d.startswith((".", "_"))]
+            for f in files:
+                if _DEP_RE.match(f):
+                    for h in _hojas_extracto(os.path.join(root, f)):
+                        for _x, imp_, _im, _d, fe, _s in h[2]:
+                            if fe and isinstance(imp_, (int, float)) and imp_ < 0:
+                                deb[round(-imp_, 2)].append((fe, os.path.basename(bp).upper()))
+    out, vistos = [], set()
+    for m in MESES_AAAAMM:
+        base = _mes_dir(m)
+        f = os.path.join(base, f"{m} - ZETTI - GASTOS VARIOS.xlsx") if base else ""
+        if not os.path.exists(f):
+            continue
+        wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
+        col = None
+        for r in (wb["Detalle"].iter_rows(values_only=True) if "Detalle" in wb.sheetnames else ()):
+            if r and r[0] == "Concepto":
+                col = {str(v): j for j, v in enumerate(r) if v}
+                continue
+            if not col or not _re.match(r"AMERICAN EXPRESS|AMEX\b", str(r[0] or ""), _re.I) or not isinstance(r[col["Monto"]], (int, float)):
+                continue
+            cod = r[col["Codificacion"]]
+            if cod in vistos:
+                continue
+            vistos.add(cod)
+            imp_, vto = round(r[col["Monto"]], 2), _fecha_de(r[col["Fecha Venc."]])
+            c = sorted((x for x in deb.get(imp_, []) if vto and abs((x[0] - vto).days) <= 45), key=lambda x: abs((x[0] - vto).days))
+            out.append({"mes": m, "concepto": r[0], "importe": imp_, "vto": vto, "estado": r[col["Estado"]],
+                        "banco": c[0][1] if c else None, "pago": c[0][0] if c else None, "dias": (c[0][0] - vto).days if c else None})
+        wb.close()
+    return out
 
 
 FCI_ALIAS = []  # nombres de la sociedad en los reportes de FCI (armar_balance lo completa con el nombre del config)
