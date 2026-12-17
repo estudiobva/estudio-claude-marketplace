@@ -677,6 +677,18 @@ ant_txt = (f"04-Balances y EECC/2026/Ganancias: {ANT_G['n_vep']} cuota(s) por VE
 ant_obs = (f"Se excluyen las cuotas compensadas (${ANT_G['comp']:,.2f}) para no duplicar el crédito. Revisar qué cuotas vencen después del {CIERRE[:5]}" if ANT_G else "No hay comprobantes de anticipos en 04-Balances y EECC/2026/Ganancias")
 deudas_b = [list(x) for x in CFG.get("deudas_bancarias", [])]
 
+# Existencia final (17/12/2026): stock valorizado del cliente. Config "stock": {importe, vencida, valuacion, nota} manda sobre el archivo
+STK, STK_CFG = fuentes.stock_final(), CFG.get("stock") or {}
+STK_V = STK_CFG["importe"] if STK_CFG.get("importe") is not None else STK["importe"]
+if STK_CFG.get("importe") is not None:
+    STK_DONDE, STK_OBS = STK_CFG.get("fuente", "Config, clave 'stock'"), STK_CFG.get("nota", "")
+elif STK_V is not None:
+    STK_DONDE = f"Stock farmacias/{os.path.basename(STK['archivo'])}, hoja {STK['hoja']}: " + ", ".join(f"{n} ({c})" for n, _, c in STK["farmacias"])
+    STK_OBS = "; ".join(x for x in ("Falta confirmar si el costo incluye IVA y si hay mercadería vencida", STK["obs"]) if x)
+else:
+    STK_DONDE, STK_OBS = "", f"Sin existencia final: {STK['motivo']}"
+    print(f"AVISO existencia final: {STK['motivo']}", file=sys.stderr)
+
 # (código, cuenta, saldo 2025, fuente acordada, fase, saldo según fuente, corte, dónde está el dato, observación)
 PAT = [
     ("a", "Caja y Bancos", filas_a),
@@ -703,7 +715,8 @@ PAT = [
          ANTC.get("detalle", "") if ANTC else ant_txt, ANTC.get("obs", "") if ANTC else ant_obs),
     ]),
     ("e", "Bienes de Cambio", [
-        ("e.1", "Mercadería de reventa", ant("e.1"), "Inventario al cierre (inventariador); costos validados con el cliente → 'Cuadro de stock' (hoja Ajustes)", 3, None, None, "", "Se completa desde el Cuadro de stock"),
+        ("e.1", "Mercadería de reventa", ant("e.1"), "Stock valorizado a precio de costo que informa el cliente (SharePoint) → 'Cuadro de stock' (hoja Ajustes)", 3, None,
+         _C if STK_V is not None else None, STK_DONDE, STK_OBS),
     ]),
     ("f", "Créditos Fiscales no corrientes", [
         ("f.1", "Quebranto impositivo", ant("f.1"), "DDJJ Ganancias del ejercicio anterior (acumulado al inicio, usado, remanente)", 1,
@@ -840,6 +853,23 @@ aj.freeze_panes = "A13"
 # e.1 con fórmula del cuadro de stock
 rp.cell(RPF["e.1"], 4, f'=IF({STOCK_CELL}="","",{STOCK_CELL})')
 rp.cell(RPF["e.1"], 4).fill = PatternFill()
+if STK_V is not None:
+    aj["F6"] = STK_V
+    if STK_DONDE:
+        aj["H6"] = STK_DONDE
+        aj["H6"].alignment = Alignment(wrap_text=True, vertical="top")
+    if STK_CFG.get("importe") is None:
+        for c in (aj["F6"], aj["H6"], rp.cell(RPF["e.1"], 12)):
+            c.hyperlink = _vinc(STK["archivo"], f"'{STK['hoja']}'!{STK['celda']}" if STK["celda"] else None)
+            c.font = FONT_VINC
+    det = ([f"{n}: {v:,.2f}" for n, v, _ in STK["farmacias"]] if len(STK["farmacias"]) > 1 else []) + [f"{k}: {v:,.2f}" for k, v in STK["rubros"].items()]
+    aj["F6"].comment = Comment((STK_CFG.get("nota") or "Importe del config") if STK_CFG.get("importe") is not None else
+                               f"Stock al {CIERRE} a precio de costo, {STK['unidades']:,.0f} unidades.\n" + "\n".join(det), "armar-balance",
+                               width=380, height=60 + 17 * len(det))
+if STK_CFG.get("vencida"):
+    aj["F7"] = -abs(STK_CFG["vencida"])
+if STK_CFG.get("valuacion"):
+    aj["F8"] = STK_CFG["valuacion"]
 
 # ============================================================ Anexo 1 Bienes de uso
 a1 = hoja("Anexo 1", "ANEXO 1 — EVOLUCIÓN DE LOS BIENES DE USO", [26, 15, 13, 13, 15, 15, 13, 15, 15, 16, 16])

@@ -220,6 +220,12 @@ def configurar_alquileres():
     return ALQ
 
 
+def stock_final():
+    """Existencia final del mes de cierre según el stock valorizado que informa el cliente. Ver stock.py."""
+    import stock
+    return stock.buscar(var("BVA_STOCK_DIR") or os.path.join(ESTUDIO, "EERR 2026", "Stock farmacias"), CUIT, MESES_AAAAMM[-1])
+
+
 def leer_papel_compras(path):
     """Todas las compras de la hoja "Compras portal iva" del papel mensual, RECLASIFICADAS desde cero con el
     Maestro de Proveedores por CUIT (reunión del 01/12/2026): la clasificación que trae el papel (columna
