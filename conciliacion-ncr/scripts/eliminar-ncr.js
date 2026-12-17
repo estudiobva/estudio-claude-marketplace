@@ -25,7 +25,8 @@
  * usa "Eliminar todos" (eliminarComprobantesCategoria) ni se presenta nada.
  *
  * Una NCR se elimina solo si en el libro hay EXACTAMENTE UNA fila con el mismo
- * tipo (3), CUIT emisor, punto de venta y numero, y ademas coinciden importe
+ * tipo (3 = NC A; 2 = ND A que vino en el archivo de NCR), CUIT emisor,
+ * punto de venta y numero, y ademas coinciden importe
  * (al centavo) y fecha. Cualquier otra cosa se informa y no se toca.
  *
  * Es reanudable: si se corta, se vuelve a correr y las ya eliminadas aparecen

@@ -26,7 +26,10 @@
 # {"error": ...} y termina con codigo 1, igual que los scripts de Node.
 #
 # Reglas: las de la skill conciliacion-ncr (validadas contra las sociedades
-# conciliadas en 08/2026). Criterio conservador: se elimina solo lo que se pudo PROBAR. Una NCR
+# conciliadas en 08/2026). Las notas de debito A que vienen en el archivo de la drogueria
+# (casi siempre la reversion de una NCR; Monroe: Tipo 'ND', importe positivo) se concilian igual que las NCR,
+# contra el comprobante tipo 2 del Portal.
+# Criterio conservador: se elimina solo lo que se pudo PROBAR. Una NCR
 # que matchea pero con otro importe o fecha, o contra mas de una fila del
 # Portal, va a la hoja "Diferencias" y se queda en compras.
 #
@@ -43,7 +46,7 @@ except ImportError:
     print(json.dumps({'error': 'Falta openpyxl: pip install openpyxl'}))
     sys.exit(1)
 
-CUIT_MONROE, CUIT_SUIZO, TIPO_NC_A = '30517059095', '30516968431', 3
+CUIT_MONROE, CUIT_SUIZO, TIPO_ND_A, TIPO_NC_A = '30517059095', '30516968431', 2, 3
 DROGUERIAS = {CUIT_MONROE: 'MONROE', CUIT_SUIZO: 'SUIZO'}
 RAIZ_DEFECTO = r'I:\Unidades compartidas\BVA - Sociedades Farmaceuticas'
 ALIAS_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lib', 'ncr-alias.json')
@@ -285,6 +288,12 @@ def hoja_con(wb, columna):
 IMPORTE_MONROE = ('Importe Total', 'Base Excenta+Gravado')
 
 
+def tipo_ncr(v):
+    """Tipo de comprobante de ARCA de una fila del archivo de NCR: 'ND' -> 2, el resto -> 3.
+    Monroe lo trae en 'Tipo' (NC / ND) y Suizo en 'comprob' (NCR; hasta 11/2026, ninguna ND)."""
+    return TIPO_ND_A if norm(v).startswith('ND') else TIPO_NC_A
+
+
 def leer_monroe(ruta, cuit_soc):
     base = norm(os.path.splitext(os.path.basename(ruta))[0])
     hojas = list(hoja_con(load_workbook(ruta, read_only=True, data_only=True), 'Tipo Linea'))
@@ -316,7 +325,7 @@ def leer_monroe(ruta, cuit_soc):
                     '_pv': int(pv), '_nro': int(nro),
                     # Monroe: TEXTO con punto decimal y sin miles (-79047.4). float() directo.
                     '_imp': round(float(imp), 2), '_fecha': fecha(f.get('Fecha')),
-                    'concepto': str(f.get('Descripcion') or '').strip()})
+                    'concepto': str(f.get('Descripcion') or '').strip(), '_tipo': tipo_ncr(f.get('Tipo'))})
     pie = {'archivo': base, 'leidas': len(det), 'declaradas': declarado,
            'ok': declarado is None or declarado == len(det), 'columna_importe': col_imp}
     return base, ncr, pie
@@ -337,7 +346,7 @@ def leer_suizo(ruta):
                     '_pv': int(float(r['terminal'])), '_nro': int(float(r['numero'])),
                     '_imp': round(float(r['total']), 2),
                     '_fecha': fecha(r.get('fecha')),       # Suizo: texto DD/MM/YYYY
-                    'concepto': str(r.get('concepto') or '').strip()})
+                    'concepto': str(r.get('concepto') or '').strip(), '_tipo': tipo_ncr(r.get('comprob'))})
     return out
 
 
@@ -390,11 +399,12 @@ def escribir(destino, cab_portal, resto, elim, no_enc, sin_resp, difs, control):
     wb.remove(wb.active)
     volcar(wb.create_sheet('Compras S.NCR'), cab_portal, resto)
     cols_ncr = ['_drog', '_farmacia', '_cuit', '_pv', '_nro', '_imp', '_fecha', 'concepto']
-    volcar(wb.create_sheet('Eliminados'), cols_ncr + ['portal_importe', 'portal_fecha'], elim)
-    volcar(wb.create_sheet('NCR no encontradas'), cols_ncr + ['fuera_del_periodo'], no_enc)
+    # _tipo (3 = NC A, 2 = ND A) va al final: hay scripts que leen las primeras columnas por posicion.
+    volcar(wb.create_sheet('Eliminados'), cols_ncr + ['portal_importe', 'portal_fecha', '_tipo'], elim)
+    volcar(wb.create_sheet('NCR no encontradas'), cols_ncr + ['fuera_del_periodo', '_tipo'], no_enc)
     volcar(wb.create_sheet('NC sin respaldo'), cab_portal + ['drogueria', 'en_suizo_bajo_cliente'], sin_resp)
     if difs:
-        volcar(wb.create_sheet('Diferencias'), cols_ncr + ['portal_importe', 'portal_fecha', 'motivo'], difs)
+        volcar(wb.create_sheet('Diferencias'), cols_ncr + ['portal_importe', 'portal_fecha', 'motivo', '_tipo'], difs)
     ws = wb.create_sheet('Control')
     ws.append(['Concepto', 'Comprobantes', 'Importe'])
     for fila in control:
@@ -507,15 +517,16 @@ def main():
     ncr = mon + suizo
     log(f'NCR: Monroe {len(mon)} ({len(farmacias)} archivos) + Suizo {len(suizo)} ({", ".join(clientes)})')
 
-    # Matcheo: tipo 3 + CUIT emisor + PV + numero (enteros)
+    # Matcheo: tipo (3 = NC A, 2 = ND A) + CUIT emisor + PV + numero (enteros). El tipo va en la
+    # clave porque ARCA numera aparte cada tipo: una NC y una ND pueden tener el mismo numero.
     idx = {}
     for i, r in enumerate(p):
-        if r[C_TIPO] == TIPO_NC_A:
-            idx.setdefault((digitos(r[C_CUIT]), r[C_PV], r[C_NRO]), []).append(i)
+        if r[C_TIPO] in (TIPO_NC_A, TIPO_ND_A):
+            idx.setdefault((r[C_TIPO], digitos(r[C_CUIT]), r[C_PV], r[C_NRO]), []).append(i)
 
     elim_i, elim, no_enc, difs, vistas = set(), [], [], [], set()
     for x in ncr:
-        key = (x['_cuit'], x['_pv'], x['_nro'])
+        key = (x['_tipo'], x['_cuit'], x['_pv'], x['_nro'])
         hit = idx.get(key)
         if key in vistas:
             difs.append({**x, 'motivo': 'NCR repetida en los archivos'}); continue
@@ -551,6 +562,8 @@ def main():
     suma = lambda filas, col: round(sum((r[col] or 0) for r in filas), 2)
     total_portal, total_elim, total_resto = suma(p, C_IMP), suma([p[i] for i in elim_i], C_IMP), suma(resto, C_IMP)
     verif = round(total_portal - total_elim - total_resto, 2)
+    nd_leidas = [x for x in ncr if x['_tipo'] == TIPO_ND_A]
+    nd_elim = [x for x in elim if x['_tipo'] == TIPO_ND_A]
 
     fechas = [r[C_FECHA] for r in p if r[C_FECHA]]
     ult = monthrange(int(per[:4]), int(per[4:]))[1]
@@ -563,6 +576,7 @@ def main():
     control = [
         ['Compras Portal IVA', len(p), total_portal],
         ['NCR conciliadas (eliminadas)', len(elim_i), total_elim],
+    ] + ([['  de esas, notas de debito', len(nd_elim), suma(nd_elim, 'portal_importe')]] if nd_leidas else []) + [
         ['Compras S.NCR', len(resto), total_resto],
         ['Verificacion aritmetica (tiene que dar 0)', None, verif],
         [],
@@ -588,11 +602,12 @@ def main():
         'ncr_leidas': len(ncr), 'ncr_monroe': len(mon), 'ncr_suizo': len(suizo),
         'clientes_suizo': clientes, 'resolucion_suizo': resolucion,
         'eliminados': len(elim_i), 'eliminados_total': total_elim,
+        'nd_leidas': len(nd_leidas), 'nd_eliminadas': len(nd_elim), 'nd_eliminadas_total': suma(nd_elim, 'portal_importe'),
         'resultantes': len(resto), 'resultantes_total': total_resto, 'verificacion': verif,
         'ncr_no_encontradas': len(no_enc),
-        'ncr_no_encontradas_detalle': [{k2: x[k2] for k2 in ('_drog', '_pv', '_nro', '_imp', '_fecha', 'fuera_del_periodo')} for x in no_enc],
+        'ncr_no_encontradas_detalle': [{k2: x[k2] for k2 in ('_drog', '_tipo', '_pv', '_nro', '_imp', '_fecha', 'fuera_del_periodo')} for x in no_enc],
         'diferencias': len(difs),
-        'diferencias_detalle': [{k2: x.get(k2) for k2 in ('_drog', '_pv', '_nro', '_imp', '_fecha', 'motivo')} for x in difs],
+        'diferencias_detalle': [{k2: x.get(k2) for k2 in ('_drog', '_tipo', '_pv', '_nro', '_imp', '_fecha', 'motivo')} for x in difs],
         'nc_sin_respaldo': len(sin_resp), 'nc_sin_respaldo_total': suma(sin_resp, C_IMP),
         'nc_sin_respaldo_por_drogueria': {
             d: {'comprobantes': len([r for r in sin_resp if r['drogueria'] == d]),

@@ -7,6 +7,9 @@
 # Solo se toma la hoja Eliminados. "NC sin respaldo" y "NCR no encontradas" NO se
 # eliminan nunca: ese es el criterio conservador de la conciliacion.
 #
+# El tipo de comprobante sale de la columna _tipo (3 = NC A, 2 = ND A). Las conciliaciones
+# anteriores a la 1.4.0 no la tienen: ahi son todas NC A.
+#
 # Solo usa openpyxl (sin pandas) para que corra en cualquier maquina del estudio.
 import sys, json, datetime
 from openpyxl import load_workbook
@@ -54,17 +57,20 @@ for n, r in enumerate(elim, start=2):
     try:
         pv, nro = int(numero(r['_pv'])), int(numero(r['_nro']))
         imp = round(numero(r.get('portal_importe') if r.get('portal_importe') not in (None, '') else r['_imp']), 2)
+        tipo = int(numero(r['_tipo'])) if r.get('_tipo') not in (None, '') else 3
     except ValueError:
-        errores.append(f'fila {n}: PV/numero/importe no numericos'); continue
+        errores.append(f'fila {n}: PV/numero/importe/tipo no numericos'); continue
+    if tipo not in (2, 3):
+        errores.append(f'fila {n}: tipo de comprobante {tipo} (se espera 3 = NC A o 2 = ND A)'); continue
     if cuit not in CUITS_DROGUERIAS:
         errores.append(f'fila {n}: CUIT {cuit} no es Suizo ni Monroe'); continue
     fecha = fecha_iso(r.get('portal_fecha') or r['_fecha'])
     items.append({'fila': n, 'drogueria': r['_drog'], 'farmacia': r['_farmacia'],
-                  'cuit': cuit, 'tipo': 3, 'pv': pv, 'nro': nro, 'importe': imp, 'fecha': fecha})
+                  'cuit': cuit, 'tipo': tipo, 'pv': pv, 'nro': nro, 'importe': imp, 'fecha': fecha})
 
 vistas, dup = set(), set()
 for i in items:
-    k = (i['cuit'], i['pv'], i['nro'])
+    k = (i['cuit'], i['tipo'], i['pv'], i['nro'])
     (dup if k in vistas else vistas).add(k)
 if dup:
     errores.append(f'comprobantes repetidos en Eliminados: {sorted(dup)[:5]}')
