@@ -1,6 +1,6 @@
 ---
 name: conciliacion-ncr
-description: "Concilia las compras del Portal IVA de ARCA de una sociedad contra las Notas de Credito de Recupero (NCR) de Suizo Argentina y Monroe Americana, y deja el resultado como archivo nuevo en la carpeta ncr/ del periodo. Cubre el circuito completo: bajar las compras del Portal IVA y las NCR del SharePoint de las farmacias (NC por NRF), conciliar, y eliminar del borrador del Libro Compras las NCR conciliadas. Usar SIEMPRE que pidan \"conciliar NCR\", \"conciliar [sociedad] [periodo]\", \"avanza/procesa con [sociedad]\", \"compras sin NCR\", \"eliminar/borrar las NCR del portal\", \"depurar compras\", o mencionen Notas de Credito de Recupero, NCR de Suizo o Monroe, archivos tipo 202608-SUIZO NCR.xlsx o exportaciones por farmacia. Tambien si reportan una diferencia entre el total de compras y el conciliado, NCR \"no encontradas\" o notas de credito de las droguerias sin respaldo en NCR."
+description: "Concilia las compras del Portal IVA de ARCA de una sociedad contra las Notas de Credito de Recupero (NCR) de Suizo Argentina y Monroe Americana, y deja el resultado como archivo nuevo en la carpeta ncr/ del periodo. Cubre el circuito completo: bajar las compras del Portal IVA y las NCR del SharePoint de las farmacias (NC por NRF), conciliar, y eliminar del borrador del Libro Compras las NCR conciliadas. Usar SIEMPRE que pidan \"conciliar NCR\", \"conciliar [sociedad] [periodo]\", \"avanza/procesa con [sociedad]\", \"compras sin NCR\", \"eliminar/borrar las NCR del portal\", \"depurar compras\", o mencionen Notas de Credito de Recupero, NCR de Suizo o Monroe, archivos tipo 202608-SUIZO NCR.xlsx o exportaciones por farmacia. Tambien si preguntan por las notas de debito que vienen en el archivo de NCR, o si reportan una diferencia entre el total de compras y el conciliado, NCR \"no encontradas\" o notas de credito de las droguerias sin respaldo en NCR."
 ---
 
 # Conciliacion Portal IVA vs NCR (Suizo + Monroe)
@@ -121,7 +121,7 @@ corrida con `--ejecutar`**. Con el navegador visible si el usuario lo pide
 (`PLAYWRIGHT_HEADLESS=false`).
 
 - Elimina una NCR solo si en el libro hay **exactamente una** fila con el mismo
-  tipo (3), CUIT emisor, PV y numero, y coinciden importe y fecha. Lo demas se
+  tipo (3 = NC A; 2 = ND A), CUIT emisor, PV y numero, y coinciden importe y fecha. Lo demas se
   informa (`diferencia`, `ambigua`) y no se toca.
 - "NC sin respaldo" y "NCR no encontradas" no se eliminan nunca.
 - Controla antes que el libro este en Borrador, sea del CUIT y periodo correctos
@@ -223,6 +223,15 @@ En los dos casos se matchea contra el CSV del Portal IVA por
 como enteros** — el CSV no trae ceros a la izquierda, asi que padear rompe el
 match.
 
+**Notas de debito (desde 1.4.0).** El archivo de Monroe a veces trae tambien notas de
+debito A: `Tipo` = `ND`, importe **positivo** y concepto "ND ACUERDO O.S ...", casi
+siempre la "Reversion de NC" de una NCR (07/2026 trajo muchas). **Toda** ND que este en el
+archivo se concilia igual que las NCR pero contra el tipo **2** del Portal, y va a `Eliminados`: si se
+sacara la NCR y quedara su ND, las compras quedarian infladas. El tipo es parte de
+la clave porque ARCA numera aparte cada tipo. Antes de 1.4.0 las ND salian siempre
+en "NCR no encontradas". El archivo de Suizo no trajo ninguna hasta 11/2026.
+Las ND de las droguerias que no estan en los archivos de NCR no se tocan.
+
 | Drogueria | Punto de Venta | Numero | CUIT emisor a validar |
 |---|---|---|---|
 | **Monroe** | 4 digitos antes del guion de `Numero Formateado` (3116) | 8 digitos despues del guion | `30517059095` |
@@ -310,7 +319,7 @@ Con estas hojas:
 | Hoja | Contenido |
 |---|---|
 | `Compras S.NCR` | el CSV del Portal IVA menos las NCR conciliadas |
-| `Eliminados` | las NCR conciliadas, con la drogueria y la farmacia de origen |
+| `Eliminados` | las NCR conciliadas (y las ND que vienen en el archivo de NCR), con la drogueria y la farmacia de origen; `_tipo` dice 3 = NC A o 2 = ND A |
 | `NCR no encontradas` | NCR de los archivos que no aparecen en el Portal IVA |
 | `NC sin respaldo` | NC tipo 3 de Suizo/Monroe en el Portal sin NCR que las respalde |
 | `Diferencias` | solo si hay: NCR que matchean pero con otro importe o fecha, repetidas, o contra mas de una fila del Portal. **No se eliminan** |
@@ -319,7 +328,8 @@ Con estas hojas:
 `eliminar-ncr.js` lee solo `Eliminados` y `Compras S.NCR` (via
 `leer_conciliacion_ncr.py`): no cambiar esos nombres ni las columnas `_drog`,
 `_farmacia`, `_cuit`, `_pv`, `_nro`, `_imp`, `_fecha`, `portal_importe`,
-`portal_fecha`.
+`portal_fecha`, `_tipo`. Columnas nuevas, siempre al final: `papel-trabajo-compras` lee las
+primeras por posicion. Las conciliaciones anteriores a 1.4.0 no traen `_tipo` y se leen como NC A.
 
 ## Script
 
@@ -363,7 +373,7 @@ import sys, json, glob, os, re, warnings
 import pandas as pd
 warnings.filterwarnings('ignore')
 
-CUIT_MONROE, CUIT_SUIZO, TIPO_NC_A = '30517059095', '30516968431', 3
+CUIT_MONROE, CUIT_SUIZO, TIPO_ND_A, TIPO_NC_A = '30517059095', '30516968431', 2, 3
 portal_csv, suizo_xlsx, dir_monroe, salida = sys.argv[1:5]
 clientes_suizo = [c.strip().upper() for c in sys.argv[5].split(',') if c.strip()]
 
@@ -400,6 +410,7 @@ for f in sorted(glob.glob(os.path.join(dir_monroe, '*.xlsx'))):
     d['_imp'] = pd.to_numeric(d[col_imp], errors='coerce')   # punto decimal
     d['_fecha'] = pd.to_datetime(d['Fecha'], errors='coerce')
     d['_drog'], d['_farmacia'], d['_cuit'] = 'MONROE', base, CUIT_MONROE
+    d['_tipo'] = d['Tipo'].str.strip().str.upper().str.startswith('ND').map({True: TIPO_ND_A, False: TIPO_NC_A})
     mon.append(d)
 mon = pd.concat(mon, ignore_index=True) if mon else pd.DataFrame()
 
@@ -415,20 +426,20 @@ s['_pv']  = pd.to_numeric(s['terminal'], errors='coerce')
 s['_nro'] = pd.to_numeric(s['numero'], errors='coerce')
 s['_imp'] = pd.to_numeric(s['total'], errors='coerce')
 s['_fecha'] = pd.to_datetime(s['fecha'], format='%d/%m/%Y', errors='coerce')
-s['_drog'], s['_farmacia'], s['_cuit'] = 'SUIZO', s['CLIENTE'], CUIT_SUIZO
+s['_drog'], s['_farmacia'], s['_cuit'], s['_tipo'] = 'SUIZO', s['CLIENTE'], CUIT_SUIZO, TIPO_NC_A
 
-cols = ['_drog', '_farmacia', '_cuit', '_pv', '_nro', '_imp', '_fecha']
+cols = ['_drog', '_farmacia', '_cuit', '_pv', '_nro', '_imp', '_fecha', '_tipo']
 ncr = pd.concat([mon[cols] if len(mon) else pd.DataFrame(columns=cols), s[cols]],
                 ignore_index=True)
 
-# --- matcheo: tipo 3 + pv + nro, acotado al CUIT del emisor ----------------
+# --- matcheo: tipo (3 NC A / 2 ND A) + pv + nro, acotado al CUIT del emisor -
 idx = {}
-for i, r in p[p['_tipo'] == TIPO_NC_A].iterrows():
-    idx.setdefault((r['_cuit'], r['_pv'], r['_nro']), []).append(i)
+for i, r in p[p['_tipo'].isin([TIPO_NC_A, TIPO_ND_A])].iterrows():
+    idx.setdefault((r['_tipo'], r['_cuit'], r['_pv'], r['_nro']), []).append(i)
 
 filas_elim, elim, no_enc, difs = set(), [], [], []
 for _, r in ncr.iterrows():
-    hit = idx.get((r['_cuit'], r['_pv'], r['_nro']))
+    hit = idx.get((r['_tipo'], r['_cuit'], r['_pv'], r['_nro']))
     if not hit:
         no_enc.append(r.to_dict()); continue
     i = hit[0]; filas_elim.add(i)
@@ -540,6 +551,7 @@ Listo, **[Sociedad] [AAAAMM]** conciliada.
 | **Verificación aritmética** | | ✅ **$0,00** |
 
 NCR leídas: X (Monroe X en Y farmacias + Suizo X)
+De las eliminadas, notas de débito: X por $X [solo si hay]
 
 **Hallazgos:**
 - ✅/⚠️ NCR no encontradas en el Portal IVA: X [detalle con fecha — si son del mes siguiente, decirlo]

@@ -29,6 +29,8 @@ node scripts/ncr-lote.js --periodo=MM/AAAA --nombres="A;B;C"                    
 
 ## Reglas
 
+- Las notas de débito A que traen los archivos de NCR (casi siempre, la reversión de una NCR) se concilian y
+  eliminan igual que las NCR, contra el comprobante tipo 2 del Portal (desde 1.4.0).
 - Se elimina solo lo conciliado al centavo y al día. Las NC sin respaldo, las no
   encontradas y las diferencias se informan y no se tocan.
 - `eliminar-ncr.js` sin `--ejecutar` solo simula. `ncr-lote.js` nunca elimina.
