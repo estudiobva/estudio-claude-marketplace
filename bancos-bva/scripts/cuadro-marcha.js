@@ -187,7 +187,9 @@ const ficha = (o) => ({ empresa: o.empresa, sociedad: o.soc ? `${o.soc.nombre} (
 async function procesarEmpresa(page, mod, banco, o) {
   const r = await leerVigentes(page, mod, banco, o);
   if (typeof mod.finalizados !== 'function') {
-    r.terminados = { estado: 'sin_leer', motivo: `${banco}: el script solo lee los préstamos vigentes.` };
+    r.terminados = mod.sinTerminados
+      ? { estado: 'no_lo_muestra', motivo: `${banco}: ${mod.sinTerminados}` }
+      : { estado: 'sin_leer', motivo: `${banco}: el script solo lee los préstamos vigentes.` };
     return r;
   }
   try { r.terminados = await mod.finalizados(page); }
@@ -551,6 +553,7 @@ function planilla(todas) {
   const cuenta = {};
   for (const e of todas) cuenta[e.estado] = (cuenta[e.estado] || 0) + 1;
   const deCual = (e) => e.sociedad || e.empresa;
+  const porBanco = (f) => [...new Set(todas.filter(f).map(e => e.banco))].map(b => ({ banco: b, sociedades: todas.filter(e => e.banco === b && f(e)).map(deCual) }));
   const alerta = control.filas.filter(f => !['en_banco_y_extractos', 'sin_debitos_recientes'].includes(f.situacion));
   const resumen = {
     estados: cuenta,
@@ -559,8 +562,8 @@ function planilla(todas) {
     sin_leer: todas.filter(e => ['no_leida', 'incompleta', 'no_figura'].includes(e.estado)).map(e => ({ banco: e.banco, sociedad: deCual(e), estado: e.estado, ...e.error })),
     terminados: {
       falta_el_detalle: todas.filter(e => (e.terminados || {}).estado === 'hay').map(e => ({ banco: e.banco, sociedad: deCual(e), cantidad: e.terminados.datos.length, captura: e.terminados.captura })),
-      sin_leer: [...new Set(todas.filter(e => e.estado !== 'no_figura' && (e.terminados || {}).estado !== 'ninguno' && (e.terminados || {}).estado !== 'hay').map(e => e.banco))]
-        .map(b => ({ banco: b, sociedades: todas.filter(e => e.banco === b && e.estado !== 'no_figura' && !['ninguno', 'hay'].includes((e.terminados || {}).estado)).map(deCual) })),
+      el_banco_no_los_muestra: porBanco(e => (e.terminados || {}).estado === 'no_lo_muestra'),
+      sin_leer: porBanco(e => e.estado !== 'no_figura' && !['ninguno', 'hay', 'no_lo_muestra'].includes((e.terminados || {}).estado)),
       segun_extractos: control.filas.filter(f => f.situacion === 'sin_debitos_recientes').map(f => ({ sociedad: f.soc.nombre, banco: f.banco, prestamo: f.prestamo, accion: f.accion })),
     },
     errores_banco: resultados.filter(r => r.error).map(r => ({ banco: r.banco, ...r.error })),

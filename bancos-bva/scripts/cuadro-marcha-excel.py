@@ -269,7 +269,7 @@ def armar(a, P, orden, nombres, lect, cierre, fallas):
             q += 1
     cq.freeze_panes = 'D2'; cq.auto_filter.ref = f'A1:O{max(q - 1, 1)}'
 
-    head(es, 1, [('Sociedad', 22)] + [(b, 24) for b in BANCOS]); pend, sin_term, con_term = {}, {}, []
+    head(es, 1, [('Sociedad', 22)] + [(b, 24) for b in BANCOS]); pend, sin_term, no_ve, con_term = {}, {}, {}, []
     T = {'sin_prestamos': 'Sin préstamos', 'no_figura': 'No figura en el banco', 'sin_seccion': 'Sin sección de préstamos', 'incompleta': 'INCOMPLETA'}
     for n, cu in enumerate(orden, 2):
         es.cell(n, 1, nombres.get(cu, cu))
@@ -285,6 +285,7 @@ def armar(a, P, orden, nombres, lect, cierre, fallas):
                 tm = x[1].get('terminados') or {}
                 if tm.get('estado') == 'hay': t += f"\nTERMINADOS: {len(tm['datos'])}, falta el detalle"; con_term.append(f'{nombres.get(cu, cu)} {b}')
                 elif tm.get('estado') == 'ninguno': t += '\nTerminados: ninguno'
+                elif tm.get('estado') == 'no_lo_muestra': t += '\nTerminados: el banco no los muestra'; no_ve.setdefault(b, []).append(nombres.get(cu, cu))
                 else: t += '\nTerminados: sin leer'; sin_term.setdefault(b, []).append(nombres.get(cu, cu))
             c = es.cell(n, i, t); c.alignment = Alignment(wrap_text=True)
             if t.startswith(('FALTA', 'INCOMP')) or 'TERMINADOS:' in t: c.fill = RO
@@ -306,7 +307,7 @@ def armar(a, P, orden, nombres, lect, cierre, fallas):
     tot = lambda k: round(sum(p[k] or 0 for p in P), 2)
     print(json.dumps(dict(ok=not fallas, salida=sal, prestamos=len(P), cuotas=q - 2, capital_cierre=tot('kc') if cierre else None, capital_lectura=tot('hoy'),
           controles_que_no_cierran=fallas, a_revisar=[f"{p['soc']} {p['banco']} {p['id']}: {x}" for p in P for x in p['av']],
-          falta_leer=pend, terminados_sin_leer=sin_term, terminados_sin_detalle=con_term, el_banco_no_los_muestra=len(oc), control_extractos=de), ensure_ascii=False, indent=1))
+          falta_leer=pend, terminados_sin_leer=sin_term, terminados_que_el_banco_no_muestra=no_ve, terminados_sin_detalle=con_term, el_banco_no_los_muestra=len(oc), control_extractos=de), ensure_ascii=False, indent=1))
     if fallas: sys.exit(1)
 
 

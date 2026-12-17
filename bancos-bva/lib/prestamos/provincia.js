@@ -149,4 +149,7 @@ async function salir(page) {
   }
 }
 
-module.exports = { banco: 'PROVINCIA', sesion: 'unica', empresas, entrar, listar, cuadro, salir };
+// Relevado el 17/12/2026.
+const sinTerminados = 'Mis Préstamos solo lista los vigentes, sin filtro.';
+
+module.exports = { banco: 'PROVINCIA', sesion: 'unica', empresas, entrar, listar, sinTerminados, cuadro, salir };
