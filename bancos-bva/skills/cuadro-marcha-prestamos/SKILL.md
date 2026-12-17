@@ -1,6 +1,6 @@
 ---
 name: cuadro-marcha-prestamos
-description: Baja el cuadro de marcha (plan de cuotas / cronograma de amortización) de los préstamos vigentes de TODAS las sociedades del Estudio BVA en todos los bancos, con login automático desde Claves_Bancos.xlsx, y deja por préstamo el PDF + la planilla de cuotas y una planilla resumen con todos los préstamos. Lo corre Claude con el script de Playwright scripts/cuadro-marcha.js (navegador oculto). Usar SIEMPRE que pidan "cuadro de marcha", "plan de cuotas del préstamo", "cronograma del préstamo", "préstamos vigentes de las sociedades", "cuánto deben a los bancos", "deuda bancaria por sociedad" o el detalle de préstamos para una calificación bancaria.
+description: Baja el cuadro de marcha (plan de cuotas / cronograma de amortización) de los préstamos vigentes de TODAS las sociedades del Estudio BVA en todos los bancos, con login automático desde Claves_Bancos.xlsx, y deja por préstamo el PDF + la planilla de cuotas y una planilla resumen con todos los préstamos. Lo corre Claude con el script de Playwright scripts/cuadro-marcha.js (navegador oculto). Usar SIEMPRE que pidan "cuadro de marcha", "plan de cuotas del préstamo", "cronograma del préstamo", "préstamos vigentes de las sociedades", "cuánto deben a los bancos", "Excel de préstamos", "préstamos al cierre", "deuda bancaria por sociedad" o el detalle de préstamos para una calificación bancaria.
 ---
 
 # Cuadro de marcha de préstamos
@@ -39,6 +39,23 @@ Al final escribe en la carpeta de salida:
 - `cuadro-marcha-<fecha>-control-extractos.csv`: préstamos según los extractos depurados vs. el banco.
 - `cuadro-marcha-<fecha>.json`: todo junto (se guarda después de cada sociedad).
 
+### Excel con todos los préstamos en formato Macro
+
+```bash
+python3 scripts/cuadro-marcha-excel.py --cierre=AAAA-MM-DD --cuit=<CUIT>,<CUIT>
+```
+
+No entra a ningún banco: arma un solo Excel con las lecturas guardadas (las del script y las de Chrome). Es
+lo que hay que entregar cuando piden el cuadro de marcha de varias sociedades. Hojas **Resumen** (un
+préstamo por fila, capital al cierre), **Cuadro de marcha** (todas las cuotas con las columnas de Macro) y
+**Estado por banco** (qué falta leer y qué préstamos de los extractos el banco no muestra). Amarillo =
+calculado: BBVA y Santander no publican el plan. Si un control no cierra (cuotas que no suman, capital
+distinto del que informa el banco) termina con error y lo dice en `controles_que_no_cierran`: no entregarlo.
+Requiere `pip install openpyxl`.
+
+Para un cierre, leer y armar **solo las sociedades que cierran ese mes**. La fuente de cada préstamo es la
+pantalla del banco; los extractos son control.
+
 Nunca pisa archivos; siempre cierra la sesión del banco. Si se corta (navegador, internet,
 sesión vencida, pantalla del banco perdida) vuelve a entrar hasta 2 veces y sigue desde la misma sociedad; si el banco dice
 que la sesión anterior sigue abierta, espera 10 minutos y prueba una vez más. Una clave rechazada
@@ -73,17 +90,17 @@ cierre (capital = importe acreditado). El extracto no separa capital de interés
 este JSON un config que ya tenga saldos leídos a mano en BBVA, Santander, Galicia o Comafi**: usarlo
 para completar y controlar.
 
-## Estado por banco (16/12/2026)
+## Estado por banco (17/12/2026)
 
 | Banco | Estado |
 |---|---|
-| Nación (BNA+) | 52 empresas por "Ambientes". Sin préstamos en octubre y noviembre; el 03/12 rechazó la clave (revisarla antes de correr). Si hubiera un préstamo, lo marca `incompleta`: falta relevar esa pantalla. NUNCA `page.goto` adentro: corta la sesión. |
+| Nación (BNA+) | 52 empresas por "Ambientes". Sin préstamos en octubre y noviembre; el 03/12 y el 17/12 rechazó la clave (hay que renovarla antes de correr). Si hubiera un préstamo, lo marca `incompleta`: falta relevar esa pantalla. NUNCA `page.goto` adentro: corta la sesión. |
 | Macro | OK, 53 empresas. SALIR en una empresa vuelve al selector; en el selector cierra. Si queda una sesión abierta, el banco bloquea 10 min (`sesion_activa`). A veces responde "Actualmente no es posible realizar esta operación" y deja solo el cartel: `pantalla_perdida`, vuelve a entrar solo. Plan de cuotas sin descarga: PDF de la pantalla + CSV, más tasa, monto original y fecha de alta de la solapa Detalle. |
-| Patagonia | **Clave vencida** el 04/12 (hay que renovarla). 5 empresas (con CUIT). Lee la tabla de préstamos, pero todavía no se vio una fila real: cotejar con el PDF. Una de ellas: `sin_funcionalidad` (no tiene contratada la consulta). |
+| Patagonia | **Clave vencida** el 04/12; el 17/12 no la rechazó pero no apareció el selector de empresas. 5 empresas (con CUIT). Lee la tabla de préstamos, pero todavía no se vio una fila real: cotejar con el PDF. Una de ellas: `sin_funcionalidad` (no tiene contratada la consulta). |
 | Provincia | OK, una sola empresa. Sin plan de cuotas online; contrato mutuo da error 500 del banco. |
 | Hipotecario | Sin navegación: el usuario del estudio no tiene sección de préstamos. |
 | Galicia | OK, 58 empresas con un solo login (`--entrar-con`). Lee los datos que el banco manda en JSON: saldo, tasa y plan completo con capital, interés e IVA, más el PDF del banco. No trae la fecha de otorgamiento (sale del extracto). En el menú del préstamo también está "Pagar": el script solo toca "Mostrar detalle". La clave vence por empresa: si el usuario general la tiene vencida en una, prueba UNA vez el usuario propio de la sociedad (lista A-C) y no repite mientras la planilla de claves no cambie; si tampoco entra, queda `no_leida` (no es "sin préstamos"). |
-| BBVA, Comafi, Santander | Sin navegación: bloquean el navegador automatizado. Scripts para la sesión abierta por la persona: `navegador/prestamos-bbva.js` y `navegador/prestamos-santander.js`, en tandas de 10; Comafi muestra todas las empresas juntas en Consolidado → Empresas Relacionadas. Lo leído se guarda como `cuadro-marcha-<fecha>.json` en la carpeta de salida (mismo formato, con `saldos` por pago) y el script lo toma solo. Leerlos con Claude in Chrome; lo que figure en los extractos sale igual en el control. |
+| BBVA, Comafi, Santander | Sin navegación: bloquean el navegador automatizado. Scripts para la sesión abierta por la persona: `navegador/prestamos-bbva.js` y `navegador/prestamos-santander.js`, en tandas de 10; Comafi muestra todas las empresas juntas en Consolidado → Empresas Relacionadas. Lo leído se guarda como `cuadro-marcha-<fecha>.json` en la carpeta de salida (mismo formato, con `saldos` por pago; en Santander, también `datos.desglose_proxima_cuota` = `{ capital, interes, iva }`, que permite separar el IVA; estados extra: `no_figura` y `sin_seccion`) y el script lo toma solo. Leerlos con Claude in Chrome; lo que figure en los extractos sale igual en el control. |
 
 Para sumar un banco: `lib/prestamos/<banco>.js` (ver `lib/prestamos/index.js`) y relevar con `--relevar`.
 

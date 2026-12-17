@@ -212,6 +212,11 @@ async function irAExtractos(banco, page, soc) {
 
 // Cierra la sesion del banco (con la sesion abierta el proximo ingreso rebota).
 async function salir(banco, page) {
+  if (banco === 'HIPOTECARIO') {   // sin ruta a extractos, pero si no se sale el usuario queda tomado unos minutos
+    await page.getByText('Salir', { exact: true }).first().click({ timeout: 10000 });
+    await page.waitForURL(/\/login/i, { timeout: 15000 }).catch(() => {});
+    return true;
+  }
   const f = (RUTAS[banco] && RUTAS[banco].salir) || (prest.MODULOS[banco] && prest.MODULOS[banco].salir);
   if (!f) return false;
   await f(page);

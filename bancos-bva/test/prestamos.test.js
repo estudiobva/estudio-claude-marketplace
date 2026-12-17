@@ -129,3 +129,33 @@ test('saldo al cierre con los pagos del banco, sin plan de cuotas', () => {
   assert.equal(c.saldosAlCierre(s, '2026-12-31').capital, 59);
   assert.equal(c.saldosAlCierre(s, '2026-08-31'), null);
 });
+
+// Excel en formato Macro: datos inventados.
+test('cuadro-marcha-excel.py: calcula el plan que el banco no muestra y controla el capital', (t) => {
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const { spawnSync } = require('child_process');
+  if (spawnSync('python3', ['-c', 'import openpyxl']).status !== 0) return t.skip('sin openpyxl');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marcha-'));
+  const r = (n) => Math.round(n * 100) / 100;
+  const i = 36 / 1200, P = 1200000, A = r(P * i / (1 - (1 + i) ** -12));
+  const saldos = [{ fecha: '2026-01-10', saldo: P }];
+  for (const f of ['2026-02-10', '2026-03-10', '2026-04-10']) {
+    const s = saldos[saldos.length - 1].saldo, it = r(s * i);
+    saldos.push({ fecha: f, pagado: r(A + it * 0.2), saldo: r(s - (A - it)) });
+  }
+  const ultimo = saldos[saldos.length - 1].saldo;
+  const correr = (adeudado) => {
+    fs.writeFileSync(path.join(dir, 'cuadro-marcha-2026-04-11.json'), JSON.stringify({ fecha: '2026-04-11', resultados: [{ banco: 'BBVA', empresas: [
+      { sociedad: 'Prueba (30000000007)', cuit: '30000000007', estado: 'con_prestamos', leida_el: '2026-04-11',
+        prestamos: [{ id: '1', saldos, datos: { importe: '$ 1.200.000,00', fecha_otorgamiento: '10/01/2026', capital_adeudado: adeudado } }] }] }] }));
+    const x = spawnSync('python3', [path.join(__dirname, '..', 'scripts', 'cuadro-marcha-excel.py'), '--cierre=2026-03-31', `--carpeta=${dir}`], { encoding: 'utf8' });
+    return { status: x.status, ...JSON.parse(x.stdout) };
+  };
+  const bien = correr(ultimo);
+  assert.equal(bien.status, 0);
+  assert.equal(bien.cuotas, 12);
+  assert.equal(bien.capital_cierre, saldos[2].saldo);
+  assert.equal(correr(ultimo - 500).status, 1);   // el banco dice otro capital
+  assert.equal(fs.readdirSync(dir).filter(f => f.endsWith('.xlsx')).length, 2);   // no pisa
+  fs.rmSync(dir, { recursive: true, force: true });
+});
