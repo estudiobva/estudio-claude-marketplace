@@ -7,9 +7,11 @@ Todo se lee de la unidad compartida, sin escribir nada.
 - FCI: valorización y rendimiento de 0 - ESTUDIO/DRIVE - FCI/DRIVE - FCI 2026.
 """
 import collections
+import csv
 import difflib
 from datetime import date, datetime, timedelta
 import glob
+import io
 import os
 import unicodedata
 
@@ -229,18 +231,40 @@ def stock_final():
     return stock.buscar(var("BVA_STOCK_DIR") or os.path.join(ESTUDIO, "EERR 2026", "Stock farmacias"), CUIT, MESES_AAAAMM[-1])
 
 
+def _leer_csv_portal(path):
+    """CSV del Portal IVA tal como se baja (latin-1, ';', coma decimal) con los mismos tipos que el Excel."""
+    crudo = open(path, "rb").read()
+    try:
+        texto = crudo.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        texto = crudo.decode("latin-1")
+    rows = [list(r) for r in csv.reader(io.StringIO(texto), delimiter=";")]
+    cab = [str(v).strip().upper() for v in rows[0]] if rows else []
+    nums = {j for j, k in enumerate(cab) if k.startswith(("IMPORTE", "NETO", "TOTAL", "CRÉDITO", "TIPO DE CAMBIO"))}
+    for r in rows[1:]:
+        if _re.fullmatch(r"\d{4}-\d\d-\d\d", r[0] if r else ""):
+            r[0] = datetime.strptime(r[0], "%Y-%m-%d")
+        for j in nums:
+            if j < len(r):
+                r[j] = float(r[j].replace(".", "").replace(",", ".")) if r[j].strip() else 0.0
+    return rows
+
+
 def leer_papel_compras(path):
     """Todas las compras de la hoja "Compras portal iva" del papel mensual, RECLASIFICADAS desde cero con el
     Maestro de Proveedores por CUIT (reunión del 01/12/2026): la clasificación que trae el papel (columna
     PROVEEDORES o Rubro EERR) respalda la DDJJ de IVA y acá no se usa, salvo para un CUIT que no está en el Maestro.
     Devuelve ([(concepto EERR, costo, proveedor, cuenta Maestro)], avisos, total de la hoja).
     Costo = no gravado + exento + neto gravado (como armado-eerr); sin IVA discriminado, total − percepciones."""
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    hojas = [n for n in wb.sheetnames if "compra" in n.lower() and "portal" in n.lower()]
-    if not hojas:
-        return None, "sin hoja de compras", None
-    hoja = next((n for n in hojas if n.strip().lower() == "compras portal iva"), hojas[0])
-    rows = list(wb[hoja].iter_rows(values_only=True))
+    if path.lower().endswith(".csv"):
+        hoja, rows = "CSV del Portal IVA", _leer_csv_portal(path)
+    else:
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        hojas = [n for n in wb.sheetnames if "compra" in n.lower() and ("portal" in n.lower() or ("s.ncr" in n.lower() and "sin-ncr" in os.path.basename(path).lower()))]
+        if not hojas:
+            return None, "sin hoja de compras", None
+        hoja = next((n for n in hojas if n.strip().lower() == "compras portal iva"), hojas[0])
+        rows = list(wb[hoja].iter_rows(values_only=True))
     # encabezados en la fila que tiene "Importe Total" (algunos papeles tienen un título arriba)
     hi = next((i for i, r in enumerate(rows[:6]) if any(str(v).strip().upper() == "IMPORTE TOTAL" for v in r if v)), None)
     if hi is None:
@@ -302,6 +326,13 @@ def _libro_compras_mes(aaaamm):
                     and _re.search(r"portal[ _]iva", f.lower()) and "compras" in f.lower() and "clasificado" not in f.lower())
         if fs:
             return os.path.join(base, fs[0])
+    # sin el Excel: el libro sin NCR que deja la conciliación y, si no está, el CSV bajado del Portal IVA
+    for sub, patron in (("IVA/ncr", r"compras-sin-ncr.*\.xlsx$"), ("ncr", r"compras-sin-ncr.*\.xlsx$"),
+                        ("IVA", r"portal[ _]iva.*compras.*\.csv$"), ("", r"portal[ _]iva.*compras.*\.csv$")):
+        base = os.path.join(d, sub)
+        fs = sorted(f for f in (os.listdir(base) if os.path.isdir(base) else []) if _re.search(patron, f.lower()) and not f.startswith("~$"))
+        if fs:
+            return os.path.join(base, fs[0])
     return None
 
 
@@ -343,7 +374,8 @@ def compras_por_concepto(eerr_path=None):
         VINCULO[("COMPRAS", i)] = (p, f"'{hj}'!A1" if hj else None)
         rel = os.path.relpath(p, _mes_dir(m))
         txt = ("hoja Compras portal iva reclasificada con el Maestro de Proveedores" if src == "Papel"
-               else "libro del Portal IVA reclasificado con el Maestro (no hay papel de trabajo del mes)")
+               else ("libro del Portal IVA sin las NCR conciliadas" if "sin-ncr" in os.path.basename(p).lower() else "libro del Portal IVA")
+               + " reclasificado con el Maestro (no hay papel de trabajo del mes)")
         origen[m] = (src, f"{rel}, {txt}" + (f" — {nota}" if nota else ""))
     conceptos = {c for agg in papel.values() for c in agg}
     valores = {c: [papel[i].get(c, 0.0) if i in papel else 0.0 for i in range(12)] for c in conceptos}
@@ -1408,7 +1440,8 @@ def bancos_carpeta():
     if os.path.isdir(d):
         for b in sorted(os.listdir(d)):
             p = os.path.join(d, b)
-            if os.path.isdir(p) and not b.startswith(("_", ".")):
+            # ni las carpetas de año (03-Bancos/2026) ni la de FCI son un banco
+            if os.path.isdir(p) and not b.startswith(("_", ".")) and not b.isdigit() and b.upper() != "FCI":
                 out[b] = sorted({x for _, ds, _ in os.walk(p) for x in ds if x.isdigit() and len(x) == 6})
     return out
 
