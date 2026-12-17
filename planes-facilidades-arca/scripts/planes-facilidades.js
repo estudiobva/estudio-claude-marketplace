@@ -14,8 +14,12 @@
  *   --login       Apoderado: nombre del titular de login o su CUIT.
  *   --nombre / --cuit  Una sociedad puntual.
  *   --solo        Posiciones de Claves_Organismos.xlsx, separadas por coma.
- *   --historico   Ademas de los Vigentes, entra al detalle de los planes
- *                 cancelados/caducos (por defecto solo se listan).
+ *   --desde       AAAA-MM-DD. Ademas de los Vigentes, entra al detalle de los
+ *                 planes cancelados, caducos o reformulados que pueden tener
+ *                 cuotas desde esa fecha (default: 1 de enero del año anterior,
+ *                 que cubre todo ejercicio que cierra en el año en curso).
+ *   --solo-vigentes  No entra a los cancelados/caducos (solo los lista).
+ *   --historico   Entra a todos los cancelados/caducos, sin limite de fecha.
  *   --rehacer     Por defecto, lo ya relevado hoy con exito se saltea (reanudable).
  *   --salida      Carpeta base (default: ~/Documents/BVA-salidas/planes, o $BVA_SALIDAS_PATH/planes). Subcarpeta por dia.
  *   --ver         Navegador visible.
@@ -47,6 +51,7 @@ const args = parseArgs();
 const VER = 'ver' in args;
 const REHACER = 'rehacer' in args;
 const HISTORICO = 'historico' in args;
+const SOLO_VIGENTES = 'solo-vigentes' in args;
 const SOLO_CONSOLIDAR = 'consolidar' in args;
 if (VER && process.env.PLAYWRIGHT_HEADLESS == null) process.env.PLAYWRIGHT_HEADLESS = 'false';
 const PYTHON = process.env.BVA_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -56,6 +61,11 @@ const HOY = new Date();
 const iso = [HOY.getFullYear(), String(HOY.getMonth() + 1).padStart(2, '0'),
              String(HOY.getDate()).padStart(2, '0')].join('-');
 const compacto = iso.replace(/-/g, '');
+const DESDE = args['desde'] ? String(args['desde']) : `${HOY.getFullYear() - 1}-01-01`;
+if (!/^\d{4}-\d{2}-\d{2}$/.test(DESDE)) fail('--desde va como AAAA-MM-DD.');
+// Alcance de los planes cerrados en esta corrida: si se pide mas que lo ya
+// relevado hoy, la sociedad se vuelve a relevar.
+const ALCANCE = SOLO_VIGENTES ? '9999-99-99' : HISTORICO ? '0000-00-00' : DESDE;
 loadEnv(); // antes de BASE: BVA_SALIDAS_PATH puede venir del .env
 const BASE = args['salida'] || path.join((process.env.BVA_SALIDAS_PATH || path.join(require('os').homedir(), 'Documents', 'BVA-salidas')), 'planes');
 const DIR = path.join(BASE, iso);
@@ -132,10 +142,11 @@ function registrar(o, datos) {
 }
 // version 2 = incluye CBU y obligaciones de cada plan. Lo relevado con una
 // version anterior se vuelve a relevar aunque haya salido bien.
-const VERSION = 2;
+// version 3 = incluye los planes cancelados/caducos con cuotas desde --desde.
+const VERSION = 3;
 const yaHecha = (o) => {
   const s = estado.sociedades[o.cuit];
-  return !REHACER && s && s.ok && s.version === VERSION;
+  return !REHACER && s && s.ok && s.version === VERSION && s.cerradosDesde <= ALCANCE;
 };
 
 function python(argsPy) {
@@ -167,8 +178,9 @@ async function relevar(context, portal, o) {
   const { mf, razon } = await conLimite(fac.abrirEnCuit(context, portal, o.cuit), 150000, 'Abrir Mis Facilidades');
   try {
     const presentaciones = await fac.leerPresentaciones(mf);
-    const enAlcance = presentaciones.filter(p => HISTORICO || /vigente/i.test(p.situacion));
-    log(`   ${presentaciones.length} presentacion(es) · ${presentaciones.filter(p => /vigente/i.test(p.situacion)).length} vigente(s)`);
+    const enAlcance = presentaciones.filter(p => /vigente/i.test(p.situacion) || fac.cerradoDesde(p, ALCANCE));
+    log(`   ${presentaciones.length} presentacion(es) · ${presentaciones.filter(p => /vigente/i.test(p.situacion)).length} vigente(s)` +
+        ` · ${enAlcance.filter(p => !/vigente/i.test(p.situacion)).length} cancelado(s)/caduco(s) a leer`);
 
     const planes = [];
     for (const fila of enAlcance) {
@@ -195,9 +207,10 @@ async function relevar(context, portal, o) {
     python([jsonSoc, destino]);
 
     return {
-      ok: true, version: VERSION, razonArca: razon, archivo: destino, datos: jsonSoc,
+      ok: true, version: VERSION, cerradosDesde: ALCANCE, razonArca: razon, archivo: destino, datos: jsonSoc,
       presentaciones: presentaciones.length,
       vigentes: vigentes.length,
+      cerrados: planes.length - vigentes.length,
       cuotasImpagas: vigentes.reduce((a, p) => a + (p.cuotasImpagas || 0), 0),
       alerta: vigentes.some(p => p.alerta === 'RIESGO DE CADUCIDAD') ? 'RIESGO DE CADUCIDAD'
             : vigentes.some(p => p.alerta === 'CUOTA IMPAGA') ? 'CUOTA IMPAGA'
@@ -357,6 +370,7 @@ const SIN_REINTENTO = new Set(['cuit_no_disponible', 'excel_fallo']);
     relevadas: ok.length,
     conPlanesVigentes: ok.filter(s => s.vigentes > 0).length,
     planesVigentes: ok.reduce((a, s) => a + (s.vigentes || 0), 0),
+    planesCerrados: ok.reduce((a, s) => a + (s.cerrados || 0), 0),
     alDia: ok.filter(s => s.alerta === 'AL DIA').length,
     conCuotasImpagas: conImpagas,
     errores: err.map(s => ({ pos: s.pos, sociedad: s.sociedad, cuit: s.cuit, code: s.code, error: s.error })),

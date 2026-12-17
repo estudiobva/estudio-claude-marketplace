@@ -399,6 +399,19 @@ async function leerPlan(mf, fila) {
   return { datos, pagos, cronograma, cbu, historialCbu, obligaciones, observaciones: obs };
 }
 
+// Plan cancelado, caduco o reformulado que puede tener cuotas pagadas desde
+// `desde` (AAAA-MM-DD). La ultima cuota vence N meses despues de la
+// presentacion; se suman 2 meses por el 1er vencimiento diferido y los pagos
+// fuera de termino. Las anuladas y rechazadas nunca tuvieron pagos.
+function cerradoDesde(p, desde) {
+  if (!/cancelad|caduc|reformulad/i.test(p.situacion || '')) return false;
+  const f = aFecha(p.presentacion);
+  if (!f) return true; // sin fecha no se puede descartar
+  const fin = new Date(f.getFullYear(), f.getMonth() + (Number(p.cuotas) || 120) + 3, 0);
+  const iso = `${fin.getFullYear()}-${String(fin.getMonth() + 1).padStart(2, '0')}-${String(fin.getDate()).padStart(2, '0')}`;
+  return iso >= desde;
+}
+
 // ── Analisis: cruza cronograma y pagos, y marca las cuotas impagas ─────────
 //
 // Cuota pagada: el Estado de Cuota dice "Cancelada" o algun intento dice "Pago".
@@ -484,7 +497,9 @@ function analizar(plan, hoy = new Date()) {
   else if (!pagadas.length) obs.push('El plan no registra pagos todavia.');
 
   let alerta = 'OK';
-  if (impagas.length >= 2) alerta = 'RIESGO DE CADUCIDAD';
+  // En un plan cerrado las cuotas sin pagar ya no son un riesgo: se informa la situacion.
+  if (!/vigente/i.test(plan.fila.situacion || '')) alerta = String(plan.fila.situacion || '').toUpperCase();
+  else if (impagas.length >= 2) alerta = 'RIESGO DE CADUCIDAD';
   else if (impagas.length === 1) alerta = 'CUOTA IMPAGA';
   else if (!plan.pagos) alerta = 'SIN DATO DE PAGOS';
   const lecturaIncompleta = [!plan.pagos && 'pagos', !plan.cronograma && 'cronograma'].filter(Boolean);
@@ -556,4 +571,4 @@ function conceptos(obligaciones) {
   });
 }
 
-module.exports = { BASE, abrirEnCuit, leerPresentaciones, leerPlan, analizar, aNumero, aFecha, contribuyenteActivo };
+module.exports = { BASE, abrirEnCuit, leerPresentaciones, leerPlan, cerradoDesde, analizar, aNumero, aFecha, contribuyenteActivo };

@@ -10,7 +10,8 @@ DETALLE, OBSERVACIONES y PRESENTACIONES.
 
 Informe consolidado: INFORME (una fila por sociedad), CUOTAS IMPAGAS (una fila
 por cuota vencida sin pagar, lo que pone en riesgo el plan), PLANES VIGENTES,
-DETALLE CUOTAS y CONTROL (errores, omitidas y observaciones).
+DETALLE CUOTAS, PLANES CERRADOS y DETALLE CERRADOS (cancelados, caducos y
+reformulados con cuotas desde --desde) y CONTROL (errores, omitidas y observaciones).
 
 Las cuotas impagas van en rojo en todas las hojas: son lo que hay que mirar.
 """
@@ -107,6 +108,10 @@ def conceptos_txt(p):
 
 def vigentes(planes):
     return [p for p in planes if re.search('vigente', p.get('situacion') or '', re.I)]
+
+
+def cerrados(planes):
+    return [p for p in planes if not re.search('vigente', p.get('situacion') or '', re.I)]
 
 
 # ── Por sociedad ─────────────────────────────────────────────────────────────
@@ -340,6 +345,39 @@ def escribir_consolidado(lote, salida):
                 i += 1
     ws.auto_filter.ref = f'A1:{get_column_letter(len(cols))}{max(i - 1, 1)}'
 
+    # Planes ya cerrados, en hojas aparte: quien lee PLANES VIGENTES y DETALLE CUOTAS no cambia.
+    cols = ['Sociedad', 'CUIT', 'Nro plan', 'Fecha presentación', 'Tipo', 'Cant. cuotas', 'Consolidado',
+            'Situación', 'Cuotas pagadas', 'Cuotas sin pagar', 'Capital pagado', 'Intereses pagados',
+            'Total pagado', 'Capital sin pagar', 'Última cuota pagada', 'Obligaciones incluidas (concepto)']
+    ws = hoja(wb, 'PLANES CERRADOS', cols, [30, 13, 11, 12, 40, 8, 15, 22, 9, 9, 15, 14, 15, 15, 12, 55])
+    i = 2
+    for s, d in datos:
+        for p in cerrados(d.get('planes', [])) if d else []:
+            pagos = [x for x in (a_fecha(c.get('fechaPago')) for c in p.get('cuotas', [])) if x]
+            fila(ws, i, [s.get('sociedad'), s.get('cuit'), p.get('nroPlan'), p.get('presentacion'), p.get('tipo'),
+                         p.get('cantCuotas'), p.get('consolidado'), p.get('situacion'), p.get('cuotasPagadas'),
+                         (p.get('cuotasImpagas') or 0) + (p.get('cuotasAVencer') or 0), p.get('capitalPagado'),
+                         p.get('interesesPagados'), p.get('totalPagado'), p.get('saldoCapital'),
+                         max(pagos) if pagos else None, conceptos_txt(p)],
+                 pesos=(7, 11, 12, 13, 14), fechas=(4, 15), wrap=(5, 16),
+                 fondo=AMARILLO_BG if re.search('caduc', p.get('situacion') or '', re.I) else None)
+            i += 1
+    ws.auto_filter.ref = f'A1:{get_column_letter(len(cols))}{max(i - 1, 1)}'
+
+    cols = ['Sociedad', 'Nro plan', 'Cuota N°', 'Capital', 'Total 1° vto', 'Fecha venc.', 'Estado',
+            'Fecha de pago', 'Total pagado', 'Fuera de término']
+    ws = hoja(wb, 'DETALLE CERRADOS', cols, [30, 11, 12, 15, 15, 12, 11, 12, 15, 9])
+    i = 2
+    for s, d in datos:
+        for p in cerrados(d.get('planes', [])) if d else []:
+            for c in p.get('cuotas', []):
+                fila(ws, i, [s.get('sociedad'), p.get('nroPlan'), c.get('cuota'), c.get('capital'), c.get('total'),
+                             c.get('venc1'), 'Pagada' if c.get('estado') == 'Pagada' else 'Sin pagar',
+                             c.get('fechaPago') or None, c.get('pagadoTotal'), 'S' if c.get('fueraDeTermino') else 'N'],
+                     pesos=(4, 5, 9), fechas=(6, 8))
+                i += 1
+    ws.auto_filter.ref = f'A1:{get_column_letter(len(cols))}{max(i - 1, 1)}'
+
     ws = hoja(wb, 'CONTROL', ['Sociedad', 'CUIT', 'Tipo', 'Detalle'], [32, 13, 18, 100])
     i = 2
     for s, d in datos:
@@ -348,7 +386,14 @@ def escribir_consolidado(lote, salida):
                  fondo=AMARILLO_BG, wrap=(4,))
             i += 1
             continue
-        for p in vigentes(d.get('planes', [])) if d else []:
+        desde = s.get('cerradosDesde')
+        if desde:
+            fila(ws, i, [s.get('sociedad'), s.get('cuit'), 'ALCANCE',
+                         'Sin planes cancelados/caducos (--solo-vigentes).' if desde > '9000' else
+                         'Todos los planes cancelados/caducos.' if desde < '1000' else
+                         f'Cancelados/caducos con cuotas desde {desde}.'])
+            i += 1
+        for p in d.get('planes', []) if d else []:
             for o in p.get('observaciones', []):
                 fila(ws, i, [s.get('sociedad'), s.get('cuit'), f"Plan {p.get('nroPlan')}", o], wrap=(4,))
                 i += 1

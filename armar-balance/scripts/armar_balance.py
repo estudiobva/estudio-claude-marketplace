@@ -282,7 +282,7 @@ LINEAS = [
     ("SERVICIOS MEDICOS", "Servicios médicos", COMPRAS, 1, "", "gc"),
     ("UNIFORMES", "Uniformes", COMPRAS, 1, "", "gc"),
     ("PUBLICIDAD COMPRAS", "Publicidad comprada (cartelería, folletos)", COMPRAS, 1, "Cuentas PUBLICIDAD del Maestro; la tasa va en Publicidad y Propaganda", "gc"),
-    ("Intereses por Facilidades de Pago", "Intereses por facilidades de pago", "Mis Facilidades ARCA: cuotas pagadas, total − capital (0 - ESTUDIO/INFORME_PLANES_FACILIDADES, hoja DETALLE CUOTAS)", 2, f"PROVISORIO: informe al {fuentes.PLANES_FECHA:%d/%m/%Y}; faltan las cuotas posteriores y los planes de ARBA" if fuentes.PLANES_FECHA else "PROVISORIO: sin informe de planes", "planes"),
+    ("Intereses por Facilidades de Pago", "Intereses por facilidades de pago", "Mis Facilidades ARCA: cuotas pagadas, total − capital (0 - ESTUDIO/INFORME_PLANES_FACILIDADES, hojas DETALLE CUOTAS y DETALLE CERRADOS)", 2, (f"PROVISORIO: informe al {(fuentes.PLANES_INT_FECHA or fuentes.PLANES_FECHA):%d/%m/%Y}; faltan las cuotas posteriores y los planes de ARBA. " + ("FALTAN los planes cancelados y caducos: volver a correr planes-facilidades-arca" if fuentes.PLANES_CERRADOS is None else "Incluye planes cancelados/caducos: " + "; ".join(fuentes.PLANES_CERRADOS) if fuentes.PLANES_CERRADOS else "Sin planes cancelados ni caducos con cuotas en el ejercicio")) if fuentes.PLANES_FECHA else "PROVISORIO: sin informe de planes", "planes"),
     ("Indemnización por Despido", "Indemnización por despido", "Pedido al cliente (liquidación final)", 3, "", "gasto"),
     ("AMORTIZACION", "Amortización bienes de uso", "Anexo 1 (amortización del ejercicio)", 4, "Sale del Anexo 1", "amort"),
 ]
