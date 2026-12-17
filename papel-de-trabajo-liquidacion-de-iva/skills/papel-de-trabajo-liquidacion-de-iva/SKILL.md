@@ -219,7 +219,7 @@ lista (ej. factura B o NC C de un proveedor CMV): agregar la fila y avisar.
 
 Nueve columnas de conceptos: Neto Gravado 0 % = T, Neto Gravado 10,5 = Y, Neto Gravado 21 = AA, Neto Gravado 27 = AC,
 No Gravado = K, Exento = L, IVA 10,5 = Z, IVA 21 = AB, IVA 27 = AD.
-Comprobantes sin IVA discriminado (tipos 6, 7, 8, 11, 12, 13, 15, 111 y los tiques 113, 114, 116 y 117 (ej. un Tique NC C)): además, sumar a No Gravado el Importe Total (H)
+Comprobantes sin IVA discriminado (tipos 6, 7, 8, 11, 12, 13, 15, 111 y los tiques 113 a 116 (ej. un Tique NC C)): además, sumar a No Gravado el Importe Total (H)
 menos las columnas N a S. Tipo cargado como texto (ej. "FC", servicios públicos): sumarlo en "1 - Factura A /
 SERVICIOS" con un criterio más en la fórmula, SIN modificar la columna B.
 
@@ -250,7 +250,7 @@ comprobantes), según la clasificación de la columna AG (paso 7):
 
 - **Resumen global (filas 3 a 5):** CMV (AG = "CMV"), SERVICIOS (todo lo demás) y Total. Columnas: Comprobantes,
   Neto Gravado (T + U + W + Y + AA + AC, los netos de cada alícuota; no AE, que en filas agregadas a mano suele quedar
-  vacía), No Gravado (K, y en los tipos sin IVA discriminado 6, 7, 8, 11, 12, 13, 15, 111 y los tiques 113, 114, 116 y 117 (ej. un Tique NC C) además lo que no está cargado en ninguna columna, H − N a S − K − L − netos − IVA, como el cuadro del
+  vacía), No Gravado (K, y en los tipos sin IVA discriminado 6, 7, 8, 11, 12, 13, 15, 111 y los tiques 113 a 116 (ej. un Tique NC C) además lo que no está cargado en ninguna columna, H − N a S − K − L − netos − IVA, como el cuadro del
   paso 7), Exento (L), IVA (V + X + Z + AB + AD), Percepciones y otros impuestos (N a S, todo junto) e Importe
   Total (H): neto + no gravado + exento + IVA + percepciones = Importe Total en cada fila. Si la plantilla tiene
   Importe Total en G, se agrega la columna de percepciones en G y el total pasa a H.
