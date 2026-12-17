@@ -684,17 +684,59 @@ for nom, meses in BANC.items():
     if not any(_n(nom)[:5] in _n(b[0]) for b in bancos):
         bancos.append([f"Banco {nom.title()} Cta. Cte.", None, ""])
 filas_a = [("a.1", "Caja en pesos", ant("a.1"), "Pedido a la farmacia (arqueo al cierre); lo cruza la auditoría", 3, None, None, "", "En el pedido al cliente (pedidos centralizados)")]
-for k, (cta, v25, obs) in enumerate(bancos, 2):
-    carpeta = next((nb for nb in BANC if _n(nb)[:5] in _n(cta)), None)
-    donde = f"03-Bancos y Conciliaciones/{carpeta}" if carpeta else ""
-    if not obs:
-        obs = (f"Carpeta del banco en la unidad, sin extracto de {CIERRE[3:]}" if carpeta else "En la unidad no hay extractos de este banco: confirmar si sigue abierta")
-    filas_a.append((f"a.{k}", cta, v25, EXTR, 1, None, None, donde, obs))
+# Saldo de cada cuenta al cierre (17/12/2026): último movimiento del extracto depurado del mes del cierre. Una cuenta en
+# descubierto va en cero acá y con su línea en j) Deudas Financieras.
+SALDOS_CIERRE, SALDOS_INICIO, RP_VINC = fuentes.saldos_al_cierre(_C), fuentes.saldos_al_inicio(), {}
+_carp = lambda cta: next((nb for nb in BANC if _n(nb)[:5] in _n(cta)), None)
+ASIG = {}
+for nb in BANC:
+    ks = [k for k, b in enumerate(bancos) if _carp(b[0]) == nb]
+    puestas, sin_linea = fuentes.asignar_saldos([(bancos[k][0], bancos[k][1]) for k in ks], SALDOS_CIERRE.get(nb.upper(), []),
+                                                SALDOS_INICIO.get(nb.upper(), []))
+    ASIG.update({ks[i]: v for i, v in puestas.items()})
+    for x in sin_linea:
+        ASIG[len(bancos)] = (*x, False)
+        bancos.append([f"Banco {nb.title()} Cta. Cte. {x[0] or '(otra)'}", None, "Cuenta que no estaba en el balance anterior"])
+for k, (cta, v25, obs) in enumerate(bancos):
+    carpeta, cod = _carp(cta), f"a.{k + 2}"
+    donde, val, corte = (f"03-Bancos y Conciliaciones/{carpeta}" if carpeta else ""), None, None
+    if k in ASIG:
+        nro, saldo, ruta, dudosa = ASIG[k]
+        donde += f", {os.path.basename(ruta)}" + (f" (cuenta {nro})" if nro else "")
+        if saldo is None:
+            nota = "El saldo del extracto no coincide con el saldo final del banco: revisar"
+        else:
+            val, corte, RP_VINC[cod] = max(r2(saldo), 0), _C, (ruta, "'Extractos'!A1")
+            nota = f"Saldo deudor ({saldo:,.2f}): va en j) Deudas Financieras" if saldo < 0 else ""
+        if dudosa:
+            nota = "; ".join(filter(None, [nota, "Confirmar que sea esta cuenta: el banco tiene más de una en el balance anterior"]))
+    elif carpeta and SALDOS_CIERRE.get(carpeta.upper()):
+        nota = f"El extracto de {CIERRE[3:]} es de otra cuenta del banco: confirmar si esta sigue abierta"
+    elif carpeta:
+        nota = f"Carpeta del banco en la unidad, sin extracto de {CIERRE[3:]}"
+    else:
+        nota = "En la unidad no hay extractos de este banco: confirmar si sigue abierta"
+    filas_a.append((cod, cta, v25, EXTR, 1, val, corte, donde, "; ".join(filter(None, [obs, nota]))))
+
+# Impuesto Ley 25.413 del ejercicio (17/12/2026), crédito contra Ganancias. Config "ley_25413": {"computable": 1, "nota": ""}
+LEYM, LEY_CUBRE, LEY_POR, _ = fuentes.impuesto_ley_25413()
+LEY_CFG = CFG.get("ley_25413") or {}
+LEY_PCT = LEY_CFG.get("computable", 1)
+LEY_V = r2(sum(v or 0 for v in LEYM) * LEY_PCT) if LEY_CUBRE else None
+LEY_FALTA = []
+for b, ms in sorted(LEY_CUBRE.items()):
+    f = [m for m in fuentes.MESES_AAAAMM if m not in ms]
+    if f:
+        LEY_FALTA.append(f"{b} " + (f"{len(f)} meses (de {f[0][4:]}/{f[0][:4]} a {f[-1][4:]}/{f[-1][:4]})" if len(f) > 3
+                                    else ", ".join(f"{m[4:]}/{m[:4]}" for m in f)))
+LEY_DONDE = "; ".join(f"{b}: {sum(v or 0 for v in vs):,.2f}" for b, vs in sorted(LEY_POR.items()))
+LEY_OBS = "; ".join(filter(None, [
+    LEY_CFG.get("nota") or (f"Computable al {LEY_PCT:.0%}" + (": confirmar que tenga certificado MiPyME vigente" if LEY_PCT == 1 else "")),
+    "INCOMPLETO, faltan extractos: " + "; ".join(LEY_FALTA) if LEY_FALTA else ""])) if LEY_CUBRE else "Sin extractos depurados"
 
 NOM_FCI = {"FRANCES": "FCI BBVA (Francés)", "COMAFI": "FCI Comafi", "GALICIA": "FCI Galicia", "HSBC": "FCI HSBC"}
 fci25 = CFG.get("fci_2025", {})
 filas_b = []
-RP_VINC = {}
 # Saldo FCI (03/12/2026): sale SOLO del Cuadro FCI banco (saldo final del ultimo mes por banco = resumen de inversiones de
 # Galicia / cuenta custodia de BBVA). DRIVE - FCI ya no se usa. Sin cuadro, la fila queda Pendiente con el aviso.
 FUENTE_FCI = "Cuadro FCI banco (fci-cuadro-banco): saldo final al cierre por banco, de los resúmenes de inversiones del banco"
@@ -721,7 +763,7 @@ ant_obs = (f"Se excluyen las cuotas compensadas (${ANT_G['comp']:,.2f}) para no 
 deudas_b = [list(x) for x in CFG.get("deudas_bancarias", [])]
 # Cuentas en descubierto al cierre (17/12/2026): saldo del extracto del mes del cierre, cada banco con su línea en j)
 _bco = lambda t: (lambda b: "BBVA" if b == "FRANCES" else b)(fuentes._banco_txt(t))
-SALDOS_CIERRE, DEUDA_BCO = fuentes.saldos_al_cierre(_C), {}
+DEUDA_BCO = {}
 for _b, _cs in SALDOS_CIERRE.items():
     for _cta, _s, _r in _cs:
         _x = DEUDA_BCO.setdefault(_bco(_b) or _b, {"saldo": 0.0, "cuentas": [], "dudas": []})
@@ -770,7 +812,7 @@ PAT = [
          G25.get("nota", ""), "" if G25 else "Falta leer la DDJJ (PDF escaneado)"),
         ("d.4", "Saldo a favor Ingresos Brutos", ant("d.4"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, D4, CORTE_P,
          f"hoja {hj}, fila {ib_f} (negativo = a favor)" if PS else "", ""),
-        ("d.5", "Crédito por Impuesto a los Débitos y Créditos Bancarios", ant("d.5"), "Extractos bancarios: impuesto Ley 25.413 del ejercicio (100% computable si es PyME)", 2, None, None, "", ""),
+        ("d.5", "Crédito por Impuesto a los Débitos y Créditos Bancarios", ant("d.5"), "Extractos bancarios: impuesto Ley 25.413 del ejercicio (100% computable si es PyME)", 2, LEY_V, _C if LEY_V is not None else None, LEY_DONDE, LEY_OBS),
         ("d.6", "Retenciones Impuesto a las Ganancias", ant("d.6"), "Mis Retenciones ARCA (fisco-ar arca-mis-retenciones), impuesto 217, fechas del ejercicio", 1,
          RET.get("importe"), RET.get("corte") and date.fromisoformat(RET["corte"]),
          f"{RET.get('cantidad')} retenciones del {RET.get('desde')} al {RET.get('hasta')} (consulta del {RET.get('consulta')})" if RET else "",
@@ -875,6 +917,8 @@ for letra, rubro, cuentas in PAT:
                 rp.cell(fila, col).alignment = Alignment(wrap_text=True, vertical="top")
         RPF[cod] = fila
         fila += 1
+if LEY_FALTA and "d.5" in RPF:   # con extractos faltantes el crédito queda Provisorio aunque esté el mes del cierre
+    rp.cell(RPF["d.5"], 10, f'=IF(D{RPF["d.5"]}="","Pendiente","Provisorio")')
 rp.freeze_panes = "D6"
 RP_FIN = fila - 1
 

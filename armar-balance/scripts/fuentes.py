@@ -936,6 +936,12 @@ def intereses_descubierto():
     return _de_extractos(_es_interes_banco, "DESCUB")
 
 
+def impuesto_ley_25413():
+    """Impuesto a los débitos y créditos bancarios (Ley 25.413) por mes, de los mismos extractos (17/12/2026); las
+    devoluciones restan. Ver _de_extractos."""
+    return _de_extractos(lambda im, desc: im in ("impuesto al debito", "impuesto al credito"), "LEY25413")
+
+
 def _de_extractos(elige, clave):
     """Suma por mes los movimientos que 'elige' de los extractos depurados con extractico.
     Devuelve (total por mes [12], {banco: set(meses con extracto)}, {banco: [12] gasto}, notas).
@@ -1091,6 +1097,51 @@ def saldos_al_cierre(cierre):
                     saldo = None
                 out.setdefault(os.path.basename(bp).upper(), []).append((_cta(f), saldo, ruta))
     return out
+
+
+def saldos_al_inicio():
+    """{banco: [(cuenta, saldo)]} con que abre el extracto del primer mes del ejercicio (saldo del primer movimiento menos
+    su importe): es el saldo del balance anterior y sirve para saber a qué línea corresponde cada cuenta."""
+    out = {}
+    for bp in _carpetas_bancos():
+        for root, dirs, files in os.walk(bp):
+            dirs[:] = [d for d in dirs if d not in ("_anteriores", "Inversiones", "FCI") and not d.startswith((".", "_"))]
+            for f in sorted(files):
+                m = _DEP_RE.match(f)
+                if not m or m.group(2) != MESES_AAAAMM[0]:
+                    continue
+                hoja = next((h for h in _hojas_extracto(os.path.join(root, f)) if h[0] == "Extractos"), None)
+                mv = hoja[2][0] if hoja and hoja[2] else None
+                if mv and isinstance(mv[1], (int, float)) and isinstance(mv[5], (int, float)):
+                    out.setdefault(os.path.basename(bp).upper(), []).append((_cta(f), round(mv[5] - mv[1], 2)))
+    return out
+
+
+def asignar_saldos(lineas, cierre, inicio):
+    """Reparte las cuentas de UN banco entre las líneas de Caja y Bancos del balance anterior.
+    lineas: [(cuenta del balance, saldo anterior)]; cierre: [(cuenta, saldo, ruta)]; inicio: [(cuenta, saldo)].
+    Devuelve ({nº de línea: (cuenta, saldo, ruta, a confirmar)}, [(cuenta, saldo, ruta)] que no tienen línea).
+    1º, la línea cuyo saldo anterior es el de apertura del extracto; 2º, las que queden, en orden, dejando para el final
+    las '(2)' y 'Más (ex HSBC)'. Con más de una línea posible queda 'a confirmar'."""
+    libres, puestas, quedan = list(range(len(lineas))), {}, []
+    for cta, saldo, ruta in cierre:
+        ab = [v for c, v in inicio if c == cta] or ([inicio[0][1]] if len(inicio) == len(cierre) == 1 else [])
+        k = next((i for i in libres if ab and abs(ab[0]) > 0.005 and isinstance(lineas[i][1], (int, float))
+                  and abs(lineas[i][1] - ab[0]) < 0.01), None)
+        if k is None:
+            quedan.append((cta, saldo, ruta))
+        else:
+            libres.remove(k)
+            puestas[k] = (cta, saldo, ruta, False)
+    sin = []
+    for x in quedan:
+        if not libres:
+            sin.append(x)
+            continue
+        k = min(libres, key=lambda i: (bool(_re.search(r"\(\d\)|\bm[aá]s\b|hsbc", lineas[i][0], _re.I)), i))
+        puestas[k] = (*x, len(libres) > 1)
+        libres.remove(k)
+    return puestas, sin
 
 
 def _saldo_final_banco(ruta):
