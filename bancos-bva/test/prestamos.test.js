@@ -159,3 +159,11 @@ test('cuadro-marcha-excel.py: calcula el plan que el banco no muestra y controla
   assert.equal(fs.readdirSync(dir).filter(f => f.endsWith('.xlsx')).length, 2);   // no pisa
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('Galicia: finalizados solo dice "ninguno" si el banco lo dijo', () => {
+  const { interpretarFinalizados: f } = require('../lib/prestamos/galicia');
+  assert.equal(f([], 'Todavía no tenés préstamos finalizados').estado, 'ninguno');
+  assert.equal(f([], 'Estamos cargando los préstamos finalizados').estado, 'sin_leer');
+  assert.equal(f({}, 'otra cosa').estado, 'sin_leer');
+  assert.equal(f([{ loanId: 1 }], '').estado, 'hay');
+});

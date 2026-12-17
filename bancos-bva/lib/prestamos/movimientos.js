@@ -160,7 +160,7 @@ function cruzar(grupos, leidos) {
     const l = leidos[g.banco];
     const sit = !g.activo ? 'sin_debitos_recientes' : l && l.leido ? 'el_banco_no_lo_muestra' : 'banco_sin_leer';
     out.push({ banco: g.banco, prestamo: numeroVisible(g.banco, g.clave) || '(el extracto no trae número)', grupo: g, situacion: sit,
-      accion: { sin_debitos_recientes: `Último movimiento ${g.ultimo}: puede estar cancelado, confirmar`,
+      accion: { sin_debitos_recientes: `Último movimiento ${g.ultimo}: puede estar terminado. Buscar el detalle en el banco (finalizados o solicitudes) o pedirlo al oficial de cuenta`,
         el_banco_no_lo_muestra: 'Está en el extracto y el banco no lo lista: pedir el detalle al oficial de cuenta',
         banco_sin_leer: 'Falta leer la pantalla de préstamos de ese banco' }[sit] });
   }
