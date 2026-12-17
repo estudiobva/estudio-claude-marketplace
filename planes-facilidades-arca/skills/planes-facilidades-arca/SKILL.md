@@ -18,7 +18,13 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && node scripts/planes-facilidades.js --login=<apo
 cd "${CLAUDE_PLUGIN_ROOT:-.}" && node scripts/planes-facilidades.js --consolidar   # rearma Excel y PDF sin entrar a ARCA
 ```
 
-Agrega `--historico` para incluir planes cancelados y `--ver` para ver el navegador.
+Ademas de los vigentes lee los planes **cancelados, caducos y reformulados** que
+pueden tener cuotas desde `--desde=AAAA-MM-DD` (por defecto, el 1 de enero del año
+anterior), porque sus intereses son gasto del ejercicio. Van en las hojas PLANES
+CERRADOS y DETALLE CERRADOS del informe, sin mezclarse con los vigentes.
+Una cuota vencida hace 5 dias o menos sin pago ni motivo de rechazo figura
+"A confirmar" (ARCA tarda en registrar el debito), no IMPAGA.
+`--solo-vigentes` los saltea, `--historico` los trae todos y `--ver` muestra el navegador.
 Deja la salida en `~/Documents/BVA-salidas/planes/AAAA-MM-DD/` (reporte PDF, informe
 Excel y un Excel por sociedad). Se cambia con `--salida=<carpeta>` o con
 `BVA_SALIDAS_PATH` en el `.env`. Si ARCA rechaza la clave o pide captcha, no reintenta.
@@ -40,7 +46,7 @@ Sin Claude Code (Cowork), seguir los pasos de abajo con Claude in Chrome.
 ## Entrada
 
 - Sociedad(es): CUIT o nombre. Si dan nombre, buscar el CUIT en el Maestro de Sociedades o preguntar.
-- Alcance: por defecto solo planes con Situación "Vigente". Si piden histórico, incluir también los "Plan Cancelado"/caducos.
+- Alcance: planes con Situación "Vigente" y los "Plan Cancelado"/"Plan Caduco"/reformulados con cuotas dentro del ejercicio económico. Si piden histórico, todos.
 
 ## Pasos
 

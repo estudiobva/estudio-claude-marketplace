@@ -399,11 +399,28 @@ async function leerPlan(mf, fila) {
   return { datos, pagos, cronograma, cbu, historialCbu, obligaciones, observaciones: obs };
 }
 
+// Plan cancelado, caduco o reformulado que puede tener cuotas pagadas desde
+// `desde` (AAAA-MM-DD). La ultima cuota vence N meses despues de la
+// presentacion; se suman 2 meses por el 1er vencimiento diferido y los pagos
+// fuera de termino. Las anuladas y rechazadas nunca tuvieron pagos.
+function cerradoDesde(p, desde) {
+  if (!/cancelad|caduc|reformulad/i.test(p.situacion || '')) return false;
+  const f = aFecha(p.presentacion);
+  if (!f) return true; // sin fecha no se puede descartar
+  const fin = new Date(f.getFullYear(), f.getMonth() + (Number(p.cuotas) || 120) + 3, 0);
+  const iso = `${fin.getFullYear()}-${String(fin.getMonth() + 1).padStart(2, '0')}-${String(fin.getDate()).padStart(2, '0')}`;
+  return iso >= desde;
+}
+
 // ── Analisis: cruza cronograma y pagos, y marca las cuotas impagas ─────────
 //
 // Cuota pagada: el Estado de Cuota dice "Cancelada" o algun intento dice "Pago".
 // Cuota IMPAGA: no esta pagada y su 1° vencimiento es anterior a hoy.
 // Cuota a vencer: 1° vencimiento hoy o despues.
+// Cuota a confirmar: vencio hace 5 dias o menos y ARCA no informa ni pago ni
+// motivo de rechazo (tarda en registrar el debito; caso real 17/12/2026: todas
+// las cuotas del 16/12 de todas las sociedades). No cuenta como impaga.
+const DIAS_REGISTRO = 5;
 function analizar(plan, hoy = new Date()) {
   const inicioHoy = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
   const obs = [...(plan.observaciones || [])];
@@ -428,6 +445,8 @@ function analizar(plan, hoy = new Date()) {
     // Sin la pantalla Ver Pagos no se puede afirmar que una cuota vencida este
     // impaga: se deja sin dato (caso real: un timeout de Ver Pagos daba un falso "impaga").
     else if (!plan.pagos && fv1 && fv1 < inicioHoy) estado = 'Sin dato';
+    else if (fv1 && fv1 < inicioHoy && (inicioHoy - fv1) / 86400000 <= DIAS_REGISTRO + 0.5 &&
+             pg && !pg.intentos.some(x => x.motivo)) estado = 'A confirmar';
     else if (fv1 && fv1 < inicioHoy) estado = 'IMPAGA';
     else if (fv1) estado = 'A vencer';
     else estado = 'Sin dato';
@@ -456,7 +475,7 @@ function analizar(plan, hoy = new Date()) {
 
   const pagadas = cuotas.filter(c => c.estado === 'Pagada');
   const impagas = cuotas.filter(c => c.estado === 'IMPAGA');
-  const aVencer = cuotas.filter(c => c.estado === 'A vencer');
+  const aVencer = cuotas.filter(c => c.estado === 'A vencer' || c.estado === 'A confirmar');
   const sum = (arr, k) => arr.reduce((a, c) => a + (c[k] || 0), 0);
   const consolidado = typeof plan.fila.consolidado === 'number' ? plan.fila.consolidado : aNumero(plan.fila.consolidado);
   const capitalPagado = sum(pagadas, 'capital');
@@ -478,13 +497,16 @@ function analizar(plan, hoy = new Date()) {
   if (!plan.cronograma) obs.push('Sin cronograma: las cuotas futuras pueden faltar.');
   for (const c of cuotas) {
     if (c.soloEnCronograma && c.estado !== 'A vencer') obs.push(`Cuota ${c.cuota}: vencida y sin registro en Ver Pagos.`);
+    if (c.estado === 'A confirmar') obs.push(`Cuota ${c.cuota}: vencio el ${c.venc1} y ARCA todavia esta sin registro del debito; volver a correr en unos dias.`);
     if (c.fueraDeTermino) obs.push(`Cuota ${c.cuota}: pagada fuera de termino el ${c.fechaPago} (vencia ${c.venc1}).`);
   }
   if (!plan.pagos) obs.push('No se pudo leer Ver Pagos: el estado de las cuotas vencidas queda sin dato.');
   else if (!pagadas.length) obs.push('El plan no registra pagos todavia.');
 
   let alerta = 'OK';
-  if (impagas.length >= 2) alerta = 'RIESGO DE CADUCIDAD';
+  // En un plan cerrado las cuotas sin pagar ya no son un riesgo: se informa la situacion.
+  if (!/vigente/i.test(plan.fila.situacion || '')) alerta = String(plan.fila.situacion || '').toUpperCase();
+  else if (impagas.length >= 2) alerta = 'RIESGO DE CADUCIDAD';
   else if (impagas.length === 1) alerta = 'CUOTA IMPAGA';
   else if (!plan.pagos) alerta = 'SIN DATO DE PAGOS';
   const lecturaIncompleta = [!plan.pagos && 'pagos', !plan.cronograma && 'cronograma'].filter(Boolean);
@@ -556,4 +578,4 @@ function conceptos(obligaciones) {
   });
 }
 
-module.exports = { BASE, abrirEnCuit, leerPresentaciones, leerPlan, analizar, aNumero, aFecha, contribuyenteActivo };
+module.exports = { BASE, abrirEnCuit, leerPresentaciones, leerPlan, cerradoDesde, analizar, aNumero, aFecha, contribuyenteActivo };

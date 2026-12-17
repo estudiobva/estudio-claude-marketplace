@@ -1093,7 +1093,11 @@ if __name__ == "__main__":
 
 def _informes_planes():
     """Los INFORME_PLANES_FACILIDADES_AAAAMMDD*.xlsx de 0 - ESTUDIO (planes-facilidades-arca), del más nuevo al más viejo."""
-    fs = sorted(glob.glob(os.path.join(UNIDAD, "0 - ESTUDIO - 00000000000", "INFORME_PLANES_FACILIDADES_*.xlsx")), reverse=True)
+    # BVA_PLANES_DIR: carpeta con informes a probar, además de los de la unidad
+    fs = []
+    for d in filter(None, (os.path.join(UNIDAD, "0 - ESTUDIO - 00000000000"), var("BVA_PLANES_DIR"))):
+        fs += glob.glob(os.path.join(d, "INFORME_PLANES_FACILIDADES_*.xlsx"))
+    fs.sort(key=os.path.basename, reverse=True)
     return [f for f in fs if not os.path.basename(f).startswith("~$")]
 
 
@@ -1116,9 +1120,20 @@ def _relevada(f, cuit):
     return False
 
 
+def _figura(f, cuit):
+    """True si la hoja INFORME nombra a la sociedad, relevada o no."""
+    try:
+        wb = openpyxl.load_workbook(f, read_only=True, data_only=True)
+        return any(r and len(r) > 2 and str(r[2]) == cuit for r in wb["INFORME"].iter_rows(values_only=True))
+    except Exception:
+        return True
+
+
 # Se eligen por sociedad en elegir_planes() (lo llama configurar): el informe más nuevo que la trae relevada.
 PLANES = PLANES_FECHA = PLANES_CORTE = None
 PLANES_SALTEADOS = []  # informes más nuevos en los que la sociedad no quedó relevada
+PLANES_INT_FECHA = None  # hasta qué fecha llegan las cuotas pagadas (informe más nuevo que trae la sociedad)
+PLANES_CERRADOS = []  # detalle de los planes cancelados/caducos usados; None = ningún informe los trae
 
 
 def elegir_planes():
@@ -1131,7 +1146,7 @@ def elegir_planes():
     for f in _informes_planes():  # del más nuevo al más viejo
         if CUIT and _relevada(f, CUIT):
             relevados.append(f)
-        elif not relevados:
+        elif not relevados and _figura(f, CUIT):  # un informe parcial que ni la nombra no es una falla
             PLANES_SALTEADOS.append(os.path.basename(f))
     if not relevados:
         return
@@ -1152,7 +1167,12 @@ def _relevados():
 def planes():
     """Planes de facilidades ARCA: capital pendiente (sin intereses futuros) del informe elegido e intereses pagados
     por mes juntando las cuotas pagadas de TODOS los informes que traen la sociedad (sin repetir plan y cuota), para
-    no perder los planes que se cancelaron entre un informe y otro."""
+    no perder los planes que se cancelaron entre un informe y otro. Desde planes-facilidades-arca 1.1.0 el informe trae
+    además los planes cancelados, caducos y reformulados (PLANES CERRADOS y DETALLE CERRADOS): suman sus intereses y, si un
+    plan cancelado tenía cuotas pagadas después del cierre, ese capital era deuda al cierre. De un caduco o reformulado con
+    capital sin pagar no se sabe la fecha de caída: no suma al saldo, se avisa en el detalle."""
+    global PLANES_INT_FECHA, PLANES_CERRADOS
+    PLANES_INT_FECHA, PLANES_CERRADOS = None, None
     if not PLANES:
         return 0.0, [], [None] * len(MESES_AAAAMM)
     wb = openpyxl.load_workbook(PLANES, read_only=True, data_only=True)
@@ -1177,10 +1197,39 @@ def planes():
                 pend += r[13] or 0
                 det.append(f"{r[2]} ({str(r[4])[:22]}…): {(r[13] or 0):,.2f}")
     inter, vistas = collections.defaultdict(float), set()
+    en_saldo = {d.split(" ")[0] for d in det}
+    inicio = date(int(MESES_AAAAMM[0][:4]), int(MESES_AAAAMM[0][4:]), 1)
+    cerr_vistos = set()
     for f in _relevados():  # del más nuevo al más viejo: si una cuota está en dos informes, vale la del más nuevo
         w = openpyxl.load_workbook(f, read_only=True, data_only=True)
+        PLANES_INT_FECHA = max(filter(None, (PLANES_INT_FECHA, _fecha_informe(f))), default=None)
         ids = {r[2] for r in w["PLANES VIGENTES"].iter_rows(values_only=True) if r and str(r[1]) == CUIT}
-        for r in w["DETALLE CUOTAS"].iter_rows(values_only=True):
+        filas = list(w["DETALLE CUOTAS"].iter_rows(values_only=True))
+        if "PLANES CERRADOS" in w.sheetnames:
+            PLANES_CERRADOS = PLANES_CERRADOS if PLANES_CERRADOS is not None else []
+            fcerr = list(w["DETALLE CERRADOS"].iter_rows(values_only=True))
+            filas += fcerr
+            for p in w["PLANES CERRADOS"].iter_rows(values_only=True):
+                if not p or str(p[1]) != CUIT:
+                    continue
+                ids.add(p[2])
+                if p[2] in cerr_vistos:
+                    continue
+                cerr_vistos.add(p[2])
+                cuo = [r for r in fcerr if r and r[1] == p[2]]
+                pag = [r for r in cuo if r[6] == "Pagada" and hasattr(r[7], "date")]
+                ej = sum((r[4] or 0) - (r[3] or 0) for r in pag if inicio <= r[7].date() <= cierre)
+                if any(inicio <= r[7].date() <= cierre for r in pag):
+                    PLANES_CERRADOS.append(f"{p[2]} ({p[7]}): {ej:,.2f}")
+                presentado = hasattr(p[3], "date") and p[3].date() <= cierre
+                if "cancelad" in str(p[7]).lower() and presentado and p[2] not in en_saldo:
+                    cap = sum(r[3] or 0 for r in pag if r[7].date() > cierre)  # se canceló después del cierre
+                    if cap:
+                        pend += cap
+                        det.append(f"{p[2]} (cancelado después del cierre): {cap:,.2f} al {cierre:%d/%m/%Y}")
+                elif presentado and (p[13] or 0) > 1 and pag and max(r[7].date() for r in pag) >= inicio and p[2] not in en_saldo:
+                    PLANES_CERRADOS.append(f"REVISAR {p[2]} ({p[7]}): capital sin pagar {p[13]:,.2f}, no está en el saldo")
+        for r in filas:
             if r and r[1] in ids and r[6] == "Pagada" and hasattr(r[7], "strftime") and (r[1], str(r[2])) not in vistas:
                 vistas.add((r[1], str(r[2])))
                 inter[r[7].strftime("%Y%m")] += (r[4] or 0) - (r[3] or 0)
