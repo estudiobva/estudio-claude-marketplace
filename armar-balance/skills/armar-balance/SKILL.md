@@ -79,13 +79,23 @@ Muestra por Balance: ventas, gastos, resultado, `ESP25dif` (el comparativo cuadr
 
 ### Ajuste por inflación contable (desde 0.5.21, reunión del 15/12)
 
-Tres hojas con fórmulas (`scripts/ajuste_inflacion.py`), con el método del papel de trabajo de balances del equipo. No es el ajuste impositivo (ese va en la hoja Ganancias).
+Tres hojas con fórmulas (`scripts/ajuste_inflacion.py`), con el método del papel de trabajo de balances del equipo. No es el ajuste impositivo (ese va en la hoja 'AXI Impositivo').
 
 - **Índices FACPCE**: índice de cada mes del ejercicio y coeficiente = índice del cierre / índice del mes. Salen de `scripts/indices_facpce.json`; para agregar un mes sin actualizar el plugin, `EERR 2026/Config Balance/indices/indices-facpce.json` con `{"indices": {"AAAAMM": valor}}` (manda sobre el del plugin). Un mes sin publicar queda en amarillo, usa el último índice disponible y todo el ajuste figura PROVISORIO. Nunca estimar un índice.
 - **Ajuste por inflación**: ventas, compras, gastos y rendimiento FCI mes a mes; existencia inicial y amortizaciones con el coeficiente anual; existencia final sin ajuste.
 - **ER y PN ajustados**: Estado de Resultados y patrimonio neto reexpresados, comparativo × coeficiente anual, y el RECPAM por partida doble (bienes de uso − PN inicial − resultados). Sin balance anterior el RECPAM queda pendiente.
 
 Los estados de presentación **siguen en valores históricos** hasta que el socio a cargo apruebe pasarlos. Pendiente de definir: altas de bienes de uso (falta el mes) y stock.
+
+### Ajuste por inflación impositivo (desde 0.5.25, reunión del 16/12)
+
+Hoja **'AXI Impositivo'** (`scripts/ajuste_impositivo.py`), todo en fórmulas; el total va a `Ganancias!B7`. Ley de Ganancias, arts. 105 a 108.
+
+- **Estático**: saldos del cierre ANTERIOR (art. 107), cuenta por cuenta, en computable / no computable con norma y motivo. El total tiene que dar el activo y el pasivo del balance anterior. El tratamiento sale de la tabla `TRATO` del script, no de quien arma el Balance; una cuenta sin tratamiento queda `A DEFINIR` y no se computa.
+- **Dinámico**: mes a mes, todos los supuestos del art. 106 d), positivos y negativos por separado. Retiros, aportes, dividendos, honorarios del art. 91 y demás se cargan a mano (amarillo). Automáticos: FCI y compras de equipos.
+- **FCI a valor de COMPRA**: lotes de la hoja Cuotapartes del Cuadro FCI banco, desde la compra más reciente hacia atrás. Avisa si un lote está a valor de cierre.
+- **Dos opciones a la vista**, con el resultado de la otra: computar los FCI del inicio vendidos en el ejercicio (SI) y los créditos de Ganancias que superan la provisión (NO).
+- **Agregar la hoja a un Balance que ya existe, sin regenerarlo** (conserva lo cargado a mano): `python scripts/ajuste_impositivo.py "<BALANCE.xlsx>" --destino=<carpeta de prueba>`. Al rehacer la hoja o regenerar el Balance, las celdas amarillas se conservan.
 
 ### Si Excel no recalcula
 
