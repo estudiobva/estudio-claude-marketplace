@@ -5,6 +5,21 @@ description: Baja el cuadro de marcha (plan de cuotas / cronograma de amortizaci
 
 # Cuadro de marcha de préstamos
 
+## Norma, para todos los bancos
+
+1. **El extracto solo sirve para detectar** que hay o hubo un préstamo. Nunca es la fuente del importe, la tasa, las cuotas ni los intereses.
+2. **El detalle sale del apartado Préstamos del banco**: los vigentes y también los terminados de pagar en el ejercicio, con las columnas del cuadro de marcha de Macro.
+3. **Si el banco no lo muestra**, buscar en finalizados o en solicitudes. Si tampoco está, queda como "falta el detalle del banco" y se pide al oficial de cuenta. Un cálculo es provisorio: va en amarillo y se avisa.
+4. **"Sin préstamos" habla solo de los vigentes.** Antes de decir que en el ejercicio no se terminó de pagar ninguno, mirar `terminados`; si dice `sin_leer`, no se sabe.
+
+| Banco | Dónde están los terminados |
+|---|---|
+| Galicia | "Ir a préstamos finalizados": hasta 12 meses después del último pago. El script avisa si hay; el detalle de cada uno se lee a mano en esa pantalla. |
+| Comafi | Los cancelados no se listan. Préstamos → Consultas Solicitudes guarda la solicitud (importe, tasa, sistema y plazo), no las cuotas pagadas. |
+| Macro, BBVA, Santander, Nación, Patagonia, Provincia | Pantalla de terminados sin relevar: quedan `sin_leer`. |
+
+## Cómo se corre
+
 ```bash
 cd "${CLAUDE_PLUGIN_ROOT:-.}" && node scripts/cuadro-marcha.js
 ```
@@ -66,11 +81,14 @@ no se reintenta nunca.
 | Estado | Qué significa |
 |---|---|
 | `con_prestamos` | Leídos todos, con sus archivos. |
-| `sin_prestamos` | **El banco dijo** que no tiene. Es el único estado que permite informar 0. |
+| `sin_prestamos` | **El banco dijo** que no tiene vigentes. Es el único estado que permite informar deuda 0. |
 | `incompleta` | Hay préstamos (o algo) que no se pudo bajar entero. |
 | `no_leida` | No se sabe. Volver a correr con `--pendientes`. |
 | `no_figura` | El Maestro dice que opera con ese banco y el usuario no la ve. |
 | `banco_no_cubierto` | El script no entra a ese banco: leer la pantalla con Claude in Chrome. |
+
+Además, cada sociedad trae `terminados`: `ninguno` (lo dijo el banco), `hay` (falta el detalle: queda la
+captura y lo que mandó el banco en el JSON) o `sin_leer`.
 
 ### Qué mirar siempre y contarle al usuario
 
@@ -78,15 +96,16 @@ no se reintenta nunca.
 2. `resumen.sin_leer`: nunca decir "no tiene préstamos" de una sociedad de esta lista.
 3. `resumen.control_extractos`: `el_banco_no_lo_muestra` (está en el extracto y la pantalla no lo lista),
    `banco_sin_leer` (hay préstamo en un banco que falta leer), `solo_en_banco`. `sin_debitos_recientes`
-   (solo en la planilla) = más de 45 días sin cuota: puede estar cancelado.
-4. Avisos `NO CIERRA` o `PLAN INCOMPLETO`: no usar ese préstamo sin mirar el PDF.
+   = más de 45 días sin cuota: parece terminado, hay que conseguir el detalle.
+4. `resumen.terminados`: `falta_el_detalle` y `segun_extractos` se piden al banco; `sin_leer` se informa como no revisado.
+5. Avisos `NO CIERRA` o `PLAN INCOMPLETO`: no usar ese préstamo sin mirar el PDF.
 
 Con `--cierre`, si hoy no se pudo leer una sociedad se usa su última lectura buena (hasta 30 días) y
 queda dicho en `revisar`.
 
 Límites del cierre: el capital solo sale del plan de cuotas del banco (hoy Macro y Galicia). Los demás
 préstamos quedan con `capital: null` y el total en `null`, salvo los que no pagaron ninguna cuota al
-cierre (capital = importe acreditado). El extracto no separa capital de interés. **No reemplazar con
+cierre (capital = importe acreditado), que es provisorio hasta tener el detalle del banco. El extracto no separa capital de interés. **No reemplazar con
 este JSON un config que ya tenga saldos leídos a mano en BBVA, Santander, Galicia o Comafi**: usarlo
 para completar y controlar.
 

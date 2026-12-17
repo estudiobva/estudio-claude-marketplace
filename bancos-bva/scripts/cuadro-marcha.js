@@ -183,7 +183,21 @@ async function entrarAlBanco(banco, soc = null) {
 // ── una empresa ─────────────────────────────────────────────────────────────
 const ficha = (o) => ({ empresa: o.empresa, sociedad: o.soc ? `${o.soc.nombre} (${o.soc.cuit})` : null, cuit: o.soc ? o.soc.cuit : null });
 
-async function procesarEmpresa(page, mod, banco, { empresa, soc }) {
+// Vigentes y, aparte, los ya terminados: "sin_prestamos" solo habla de los vigentes.
+async function procesarEmpresa(page, mod, banco, o) {
+  const r = await leerVigentes(page, mod, banco, o);
+  if (typeof mod.finalizados !== 'function') {
+    r.terminados = { estado: 'sin_leer', motivo: `${banco}: el script solo lee los préstamos vigentes.` };
+    return r;
+  }
+  try { r.terminados = await mod.finalizados(page); }
+  catch (e) { r.terminados = { estado: 'sin_leer', motivo: e.message.split('\n')[0] }; }
+  if (r.terminados.estado !== 'ninguno') r.terminados.captura = await relevar(page, banco, o.empresa, '-finalizados', true).catch(() => null);
+  log(`  terminados: ${r.terminados.estado}${r.terminados.estado === 'hay' ? ` (${r.terminados.datos.length})` : ''}`);
+  return r;
+}
+
+async function leerVigentes(page, mod, banco, { empresa, soc }) {
   const r = { ...ficha({ empresa, soc }), estado: 'no_leida', prestamos: [], guardados: [], ya_estaban: [], error: null };
   await mod.entrar(page, empresa);
   const lst = await mod.listar(page);
@@ -445,8 +459,8 @@ function controlar(resultados, alcance) {
       const enPlazo = pagos.filter(x => x.fecha > inicio);
       // Sin pantalla del banco solo se conoce el capital si todavia no se pago ninguna cuota.
       const capital = acr && !pagos.length && c.situacion !== 'sin_debitos_recientes' ? acr.importe : null;
-      p.vigentes.push({ ...base, importe: acr ? acr.importe : null, tna: null, capital, provisorio: capital == null, pagas: String(pagos.length),
-        obs: capital != null ? 'Según extracto, sin cuotas pagadas al cierre: capital = importe acreditado'
+      p.vigentes.push({ ...base, importe: acr ? acr.importe : null, tna: null, capital, provisorio: true, pagas: String(pagos.length),
+        obs: capital != null ? 'FALTA EL DETALLE DEL BANCO. Provisorio según extracto, sin cuotas pagadas al cierre: capital = importe acreditado'
           : `FALTA EL CAPITAL AL CIERRE: ${c.accion || 'leer el detalle del préstamo en el banco'}` });
       p.cuotas.push(...enPlazo.map(x => ({ banco: c.banco, nro: c.prestamo, fecha: x.fecha, pagado: x.importe, capital: null, interes: null, saldo: null,
         obs: 'Según extracto: falta separar capital e interés con el banco' })));
@@ -462,14 +476,14 @@ function controlar(resultados, alcance) {
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
-const COLS = ['sociedad', 'cuit', 'banco', 'estado', 'leida_el', 'empresa_en_banco', 'prestamo', 'producto', 'fecha_otorgamiento', 'importe', 'tna',
+const COLS = ['sociedad', 'cuit', 'banco', 'estado', 'terminados', 'leida_el', 'empresa_en_banco', 'prestamo', 'producto', 'fecha_otorgamiento', 'importe', 'tna',
   'capital_adeudado / deuda', 'proxima_cuota', 'proximo_pago', 'vencimiento', 'cuotas', 'cuotas_pagas', 'cuotas_vencidas', 'ultima_cuota_paga', 'archivos', 'avisos_o_error'];
 
 function planilla(todas) {
   const filas = [];
   for (const e of todas) {
     const nombre = e.sociedad ? String(e.sociedad).replace(/ \(\d{11}\)$/, '') : `(sin emparejar) ${e.empresa}`;
-    const base = [nombre, e.cuit, e.banco, e.estado, e.leida_el || (e.estado.endsWith('_prestamos') ? HOY : ''), e.empresa];
+    const base = [nombre, e.cuit, e.banco, e.estado, (e.terminados || {}).estado || 'sin_leer', e.leida_el || (e.estado.endsWith('_prestamos') ? HOY : ''), e.empresa];
     const err = e.error ? `${e.error.code}: ${e.error.mensaje}` : '';
     if (!e.prestamos.length) { filas.push([...base, ...Array(COLS.length - base.length - 1).fill(''), err]); continue; }
     for (const p of e.prestamos) {
@@ -543,6 +557,12 @@ function planilla(todas) {
     con_prestamos: todas.filter(e => e.prestamos.length).map(e => ({ banco: e.banco, sociedad: deCual(e), prestamos: e.prestamos.length })),
     cuotas_vencidas: todas.flatMap(e => e.prestamos.flatMap(p => (p.avisos || []).filter(a => /^CUOTA VENCIDA/.test(a)).map(a => ({ banco: e.banco, sociedad: deCual(e), prestamo: p.id, aviso: a })))),
     sin_leer: todas.filter(e => ['no_leida', 'incompleta', 'no_figura'].includes(e.estado)).map(e => ({ banco: e.banco, sociedad: deCual(e), estado: e.estado, ...e.error })),
+    terminados: {
+      falta_el_detalle: todas.filter(e => (e.terminados || {}).estado === 'hay').map(e => ({ banco: e.banco, sociedad: deCual(e), cantidad: e.terminados.datos.length, captura: e.terminados.captura })),
+      sin_leer: [...new Set(todas.filter(e => e.estado !== 'no_figura' && (e.terminados || {}).estado !== 'ninguno' && (e.terminados || {}).estado !== 'hay').map(e => e.banco))]
+        .map(b => ({ banco: b, sociedades: todas.filter(e => e.banco === b && e.estado !== 'no_figura' && !['ninguno', 'hay'].includes((e.terminados || {}).estado)).map(deCual) })),
+      segun_extractos: control.filas.filter(f => f.situacion === 'sin_debitos_recientes').map(f => ({ sociedad: f.soc.nombre, banco: f.banco, prestamo: f.prestamo, accion: f.accion })),
+    },
     errores_banco: resultados.filter(r => r.error).map(r => ({ banco: r.banco, ...r.error })),
     control_extractos: alerta.map(f => ({ sociedad: f.soc.nombre, banco: f.banco, prestamo: f.prestamo, situacion: f.situacion, accion: f.accion })),
   };

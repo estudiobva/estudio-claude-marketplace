@@ -10,6 +10,8 @@
 //       /bff/loan-detail/<id>           saldo de capital, tasa, cuotas
 //       /bff/installments?id_loan=<id>  plan completo con capital, interes e IVA
 //       /bff/loan-details-pdf-generator PDF de "Descargar detalle"
+//   - "Ir a préstamos finalizados" -> /bff/loan-history: los terminados de pagar, hasta 12
+//     meses despues del ultimo pago ([] = ninguno). Relevado el 17/12/2026, sin ver una fila real.
 //   - El detalle se abre con el menu de la tarjeta -> "Mostrar detalle". El mismo menu
 //     tiene "Pagar": NUNCA se toca otra opcion.
 //   - La clave vence POR EMPRESA: al elegir una, /auth/switch-customer puede contestar 400
@@ -186,7 +188,35 @@ async function cuadro(page, prestamo, { guardar, tabla, aviso }) {
   await page.waitForTimeout(1500);
 }
 
+// Prestamos ya terminados de pagar. Puede tardar mas que la pantalla: vale la respuesta del
+// banco, nunca una lista que todavia esta cargando. datos = lo que mando el banco, sin interpretar.
+async function finalizados(page) {
+  try { const r = await leerFinalizados(page); if (r.estado !== 'sin_leer') return r; }
+  catch (e) { if (page.isClosed()) throw e; }
+  await page.waitForTimeout(6000);   // a veces no contesta a la primera: una vez mas
+  return leerFinalizados(page);
+}
+async function leerFinalizados(page) {
+  await page.goto(URL_PRESTAMOS, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  const boton = 'button[aria-label="Ir a préstamos finalizados"]';
+  await page.locator(boton).first().waitFor({ state: 'attached', timeout: 40000 });
+  const d = await pedir(page, /\/bff\/loan-history/, () => page.evaluate((b) => document.querySelector(b).click(), boton), 'los préstamos finalizados', 90000);
+  let texto = '';
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(1000);
+    texto = await page.innerText('body').catch(() => '');
+    if (!/estamos cargando/i.test(texto)) break;
+  }
+  return interpretarFinalizados(d, texto);
+}
+function interpretarFinalizados(d, texto) {
+  const pantalla = 'Préstamos finalizados (12 meses desde el último pago)';
+  if (Array.isArray(d) && !d.length && /todav[ií]a no ten[eé]s pr[eé]stamos finalizados/i.test(texto)) return { estado: 'ninguno', pantalla, datos: [] };
+  if (Array.isArray(d) && d.length) return { estado: 'hay', pantalla, datos: d };
+  return { estado: 'sin_leer', pantalla, datos: d, motivo: 'La pantalla muestra algo que el script todavía no sabe leer.' };
+}
+
 const viva = (page) => esperarActiva(page).then(() => true, () => false);
 const salir = (page) => menu(page, 'Cerrar sesión').then(() => page.waitForTimeout(3000));
 
-module.exports = { banco: 'GALICIA', sesion: 'unica', entrarCon, claveDeSociedad: true, empresas, entrar, listar, cuadro, salir, viva, planDe, esLaMisma };
+module.exports = { banco: 'GALICIA', sesion: 'unica', entrarCon, claveDeSociedad: true, empresas, entrar, listar, cuadro, finalizados, interpretarFinalizados, salir, viva, planDe, esLaMisma };

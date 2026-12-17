@@ -155,13 +155,16 @@ def leer(carpeta):
     return {k: (v[0][1], v[1]) for k, v in mejor.items()}, nombres
 
 
-def ocultos(carpeta, cuits, P):
-    """Prestamos que estan en los extractos y el banco no muestra (ultimo control de extractos)."""
+def ocultos(carpeta, cuits, P, cierre):
+    """Prestamos que estan en los extractos y el banco no muestra, o que parecen terminados en el
+    ejercicio (ultimo control de extractos)."""
     import csv
     for a in sorted(glob.glob(os.path.join(carpeta, 'cuadro-marcha-*-control-extractos.csv')), reverse=True):
         R = list(csv.DictReader(open(a, encoding='utf-8-sig'), delimiter=';'))
         if not cuits <= {r['cuit'] for r in R} and len({r['cuit'] for r in R}) < 10: continue   # corrida parcial
-        return [r for r in R if r['cuit'] in cuits and r['situacion'] == 'el_banco_no_lo_muestra'
+        desde = habil(cierre.year - 1, cierre.month, cierre.day) if cierre else dt.date.min
+        terminado = lambda r: r['situacion'] == 'sin_debitos_recientes' and (fecha(r['ultimo_movimiento']) or dt.date.max) >= desde
+        return [r for r in R if r['cuit'] in cuits and (r['situacion'] == 'el_banco_no_lo_muestra' or terminado(r))
                 and (r['banco'], r['prestamo']) not in {(p['banco'], p['id']) for p in P}], os.path.basename(a)
     return [], None
 
@@ -266,7 +269,7 @@ def armar(a, P, orden, nombres, lect, cierre, fallas):
             q += 1
     cq.freeze_panes = 'D2'; cq.auto_filter.ref = f'A1:O{max(q - 1, 1)}'
 
-    head(es, 1, [('Sociedad', 22)] + [(b, 24) for b in BANCOS]); pend = {}
+    head(es, 1, [('Sociedad', 22)] + [(b, 24) for b in BANCOS]); pend, sin_term, con_term = {}, {}, []
     T = {'sin_prestamos': 'Sin préstamos', 'no_figura': 'No figura en el banco', 'sin_seccion': 'Sin sección de préstamos', 'incompleta': 'INCOMPLETA'}
     for n, cu in enumerate(orden, 2):
         es.cell(n, 1, nombres.get(cu, cu))
@@ -278,16 +281,22 @@ def armar(a, P, orden, nombres, lect, cierre, fallas):
             elif x[1]['estado'] in T: t = T[x[1]['estado']]
             else: t = 'FALTA LEER'; pend.setdefault(b, []).append(nombres.get(cu, cu))
             if x and not t.startswith('FALTA'): t += f' ({dm(x[0])[:5]})'
+            if x and x[1]['estado'] not in ('no_figura', 'sin_seccion') and not t.startswith('FALTA'):
+                tm = x[1].get('terminados') or {}
+                if tm.get('estado') == 'hay': t += f"\nTERMINADOS: {len(tm['datos'])}, falta el detalle"; con_term.append(f'{nombres.get(cu, cu)} {b}')
+                elif tm.get('estado') == 'ninguno': t += '\nTerminados: ninguno'
+                else: t += '\nTerminados: sin leer'; sin_term.setdefault(b, []).append(nombres.get(cu, cu))
             c = es.cell(n, i, t); c.alignment = Alignment(wrap_text=True)
-            if t.startswith(('FALTA', 'INCOMP')): c.fill = RO
-    oc, de = ocultos(a.carpeta, set(orden), P)
+            if t.startswith(('FALTA', 'INCOMP')) or 'TERMINADOS:' in t: c.fill = RO
+    oc, de = ocultos(a.carpeta, set(orden), P, cierre)
     if oc:
         n = len(orden) + 4
-        es.cell(n, 1, 'Préstamos que están en los extractos y el banco no muestra (falta el plan de cuotas)').font = Font(bold=True)
-        for i, t in enumerate(('Sociedad', 'Banco', 'Préstamo', 'Acreditado', 'Fecha'), 1):
+        es.cell(n, 1, 'Préstamos que se ven en los extractos y no en la pantalla del banco: FALTA EL DETALLE DEL BANCO (pedirlo)').font = Font(bold=True)
+        for i, t in enumerate(('Sociedad', 'Banco', 'Préstamo', 'Acreditado', 'Fecha', 'Situación'), 1):
             c = es.cell(n + 1, i, t); c.font = Font(bold=True, color='FFFFFF'); c.fill = H
         for j, x in enumerate(oc, n + 2):
-            for i, v in enumerate((x['sociedad'], x['banco'], x['prestamo'], num(x['importe_acreditado']), x['acreditado_el']), 1):
+            for i, v in enumerate((x['sociedad'], x['banco'], x['prestamo'], num(x['importe_acreditado']), x['acreditado_el'],
+                                   'Parece terminado' if x['situacion'] == 'sin_debitos_recientes' else 'Vigente'), 1):
                 es.cell(j, i, v).number_format = M if i == 4 else 'General'
     es.freeze_panes = 'B2'
     sal = a.salida or os.path.join(a.carpeta, 'Cuadro de marcha' + (f' - cierre {cierre:%m-%Y}' if cierre else '') + '.xlsx')
@@ -297,7 +306,7 @@ def armar(a, P, orden, nombres, lect, cierre, fallas):
     tot = lambda k: round(sum(p[k] or 0 for p in P), 2)
     print(json.dumps(dict(ok=not fallas, salida=sal, prestamos=len(P), cuotas=q - 2, capital_cierre=tot('kc') if cierre else None, capital_lectura=tot('hoy'),
           controles_que_no_cierran=fallas, a_revisar=[f"{p['soc']} {p['banco']} {p['id']}: {x}" for p in P for x in p['av']],
-          falta_leer=pend, el_banco_no_los_muestra=len(oc), control_extractos=de), ensure_ascii=False, indent=1))
+          falta_leer=pend, terminados_sin_leer=sin_term, terminados_sin_detalle=con_term, el_banco_no_los_muestra=len(oc), control_extractos=de), ensure_ascii=False, indent=1))
     if fallas: sys.exit(1)
 
 

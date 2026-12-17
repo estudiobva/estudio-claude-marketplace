@@ -14,6 +14,9 @@
 //                              'cuadro' por defecto, o 'detalle' | 'cuotas' | 'contrato');
 //                              aviso(texto) anota algo que no se pudo bajar; puede
 //                              completar prestamo.id y prestamo.datos con lo leido
+//   finalizados(page)       opcional: prestamos ya terminados -> { estado: 'ninguno' | 'hay' |
+//                              'sin_leer', pantalla, datos }. Sin esta funcion, la sociedad queda
+//                              con terminados 'sin_leer': la lista de vigentes no los muestra.
 //   salir(page)
 
 const MODULOS = {
