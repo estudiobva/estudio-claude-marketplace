@@ -8,6 +8,7 @@ NO lee el EERR (02/12/2026): ventas, IIBB, IVA prorrateo, Seguridad e Higiene y 
 liquidaciones del equipo; si le falta el mes, del AUTOMATICO (celda amarilla); si el mes no está en ningún papel de
 liquidaciones, del papel de trabajo mensual (celda naranja). Compras: papel mensual o libro del mes con el Maestro.
 """
+import re
 import sys
 import collections
 from datetime import datetime, date
@@ -486,6 +487,23 @@ for e, n, f, fa, o, t in LINEAS:
 g_fin = fila - 1
 # Lo que el equipo cargó a mano en el Balance: se mantiene al regenerar, solo donde la fuente no trae dato (config "cargas_manuales")
 MANUAL_USADAS = []
+MANUAL_DELTA = {}  # (fila, mes) -> cuánto cambió la carga manual respecto de la fuente (para el control 2b)
+
+
+def _detalle_manual(x):
+    """Reparte una corrección de compras entre los proveedores (config "detalle": [{cuit, importe}]; p. ej. NCR excluidas),
+    para que 'Compras imputadas' cierre con el Balance. Solo corre si la corrección se aplicó."""
+    dif, suma = x["importe"] - x["reemplaza"], sum(d["importe"] for d in x["detalle"])
+    if abs(dif - suma) >= 1:
+        raise SystemExit(f"cargas_manuales: el detalle de {x['concepto']} {x['mes']} suma {suma:,.2f} y la corrección es {dif:,.2f}")
+    filas_ = fuentes.DETALLE_COMPRAS.get(x["mes"], [])
+    for d in x["detalle"]:
+        base = next((y for y in filas_ if re.sub(r"\D", "", str(y[4])) == d["cuit"]), None)
+        if base is None:
+            raise SystemExit(f"cargas_manuales: el CUIT {d['cuit']} no está en las compras de {x['mes']}")
+        filas_.append((base[0], d["importe"], *base[2:5], 0.0))
+
+
 for x in CFG.get("cargas_manuales", []):
     f_, i_ = RRF.get(x["concepto"]), (fuentes.MESES_AAAAMM.index(x["mes"]) if x["mes"] in fuentes.MESES_AAAAMM else None)
     if f_ is None or i_ is None:
@@ -496,11 +514,18 @@ for x in CFG.get("cargas_manuales", []):
             print(f"AVISO cargas_manuales: {x['concepto']} {x['mes']} ya no es {x['reemplaza']:,.2f} sino {c.value}: no se corrigió, revisar", file=sys.stderr)
             c.comment = Comment(f"REVISAR: la fuente cambió, no se aplicó la corrección. {x.get('nota') or ''}", "armar-balance")
             continue
+        MANUAL_DELTA[(f_, i_)] = MANUAL_DELTA.get((f_, i_), 0.0) + x["importe"] - c.value
         c.value, c.fill = x["importe"], COLOR_AUTO
         MANUAL_USADAS.append(x)
+        if x.get("detalle"):
+            _detalle_manual(x)
+        if x.get("origen") and x["mes"] in ORIGEN:  # se ve en 'Origen por mes', al lado del archivo del mes
+            src_, nota_ = ORIGEN[x["mes"]]
+            ORIGEN[x["mes"]] = (src_, nota_ + ("; " if " — " in nota_ else " — ") + x["origen"])
         c.comment = Comment(x.get("nota") or "Corregido a mano", "armar-balance")
     elif x.get("importe") is not None and c.value in (None, 0):
         num(c)
+        MANUAL_DELTA[(f_, i_)] = MANUAL_DELTA.get((f_, i_), 0.0) + x["importe"]
         c.value = x["importe"]
         c.fill = COLOR_AUTO
         MANUAL_USADAS.append(x)
@@ -1484,13 +1509,18 @@ for i, m in enumerate(fuentes.MESES_AAAAMM):
     col = L(2 + i)
     og.cell(r, 1, MESES[i])
     og.cell(r, 2, arch)
-    num(og.cell(r, 4, round(tot, 2)))
+    man_ = {x_: MANUAL_DELTA[(x_, i)] for x_ in filas_compras if (x_, i) in MANUAL_DELTA}  # cargas manuales sobre líneas de compras
+    num(og.cell(r, 4, round(tot + sum(man_.values()), 2)))
     num(og.cell(r, 5, "=" + "+".join(f"'Resumen Resultados'!{col}{x}" for x in filas_compras)
                + (f"-{round(fuera_, 2)}" if (fuera_ := PRES_INT[i] + ALQ_CONTRATO[i] + (AGUAM[i] if AGUA_NIV[i] == 2 else 0.0)) else "")))  # menos lo que vino de la planilla de alquileres
     num(og.cell(r, 6, round(excl, 2)))
     og.cell(r, 7, f'=IF(ABS(D{r}-E{r}-F{r})<1,"OK","REVISAR: "&TEXT(D{r}-E{r}-F{r},"#,##0.00"))')
     if sin_linea:
         og.cell(r, 3, "Sin línea en el Balance: " + ", ".join(f"{c} {v:,.2f}" for c, v in sin_linea.items()))
+    if man_:
+        og.cell(r, 3, "; ".join(filter(None, [og.cell(r, 3).value, f"Hoja {tot:,.2f} más cargas manuales: " + ", ".join(
+            f"{rr.cell(x_, 1).value} {v:,.2f}" for x_, v in man_.items())])))
+        og.cell(r, 3).alignment = Alignment(wrap_text=True, vertical="top")
     for c_ in range(1, 8):
         og.cell(r, c_).border = CAJA
     r += 1
