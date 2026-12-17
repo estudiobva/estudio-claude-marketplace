@@ -1709,6 +1709,12 @@ for ws in wb:
     ws.page_setup.fitToWidth = 1
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_setup.fitToHeight = 0
+# ============================================================ Ajuste por inflación impositivo (reunión 16/12/2026): va sobre el libro terminado
+import ajuste_impositivo
+_bal = os.path.join(_BASE_VINC, os.path.basename(OUT))  # el Balance vigente en la unidad: conserva las celdas amarillas de la hoja
+for _a in ajuste_impositivo.agregar(wb, FCIB_ARCH, {m: agg.get(fuentes.EXCL_BU, 0.0) for m, (_, agg, _) in fuentes.CONTROL_COMPRAS.items()},
+                                    _BASE_VINC, fuentes.CONFIG_DIR, ajuste_impositivo.cargas_previas(_bal)):
+    print("AVISO ajuste impositivo:", _a, file=sys.stderr)
 from openpyxl.workbook.properties import CalcProperties
 wb.calculation = CalcProperties(fullCalcOnLoad=True)
 wb.save(OUT)
