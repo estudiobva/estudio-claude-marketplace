@@ -52,7 +52,7 @@ Por cada mes y concepto, **solo si la celda del EERR está vacía**:
 | Seguridad e Higiene | **papel de trabajo**. Sin papel del mes: ventas gravadas × alícuota del papel + conceptos fijos |
 | Publicidad | PyP del **papel de trabajo** + compras imputadas a Publicidad |
 | CMV y gastos de compras | no están en el papel: libro de compras imputado con el Maestro → hoja "Compras imputadas" (proveedor × mes) + SUMIFS |
-| Sueldos y Cargas Sociales | F.931 → hoja "Sueldos" (sección VIII; rectificativa con VIII en cero: I, II y VI) |
+| Sueldos y Cargas Sociales | F.931 → hoja "Sueldos" (sección VIII; rectificativa con VIII en cero: I, II y VI). La L.R.T. es siempre la "total a pagar" de la sección VI |
 
 **Criterio (05/11/2026): toda la información del EERR sale del papel de liquidaciones del equipo**
 (`AAAA00-liquidaciones-...xlsx`, nunca el "- AUTOMATICO", y el papel solo se lee). El mes de cada columna de la hoja EERR
