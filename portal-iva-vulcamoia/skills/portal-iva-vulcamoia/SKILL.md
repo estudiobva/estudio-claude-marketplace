@@ -73,6 +73,11 @@ nombre, comprobantes, importe), variantes del padrón unificadas, CUIT con clasi
 - Columna L = G+H+I, salvo tipo C (11 y 13) donde toma el Importe Total (K). Los comprobantes C
   llegan del portal con neto/no gravado/exento en cero; son "Operaciones que no generan Crédito
   Fiscal" y se incluyen en L y en la clasificación.
+- Comprobantes B (6, 7 y 8) que llegan con neto/no gravado/exento en cero: L = Importe Total menos
+  percepciones e impuestos del CSV (la fórmula queda `=K<fila>-<tributos>`, con comentario). El
+  libro_iva.xml los suma así en "Operaciones que no generan Crédito Fiscal" (p. ej. 10/2026,
+  Aeropuertos Argentina 2000: 33.218,18 − perc. IIBB 1.718,18 = 31.500). Un B con neto
+  discriminado sigue con G+H+I.
 - Columna M: clasificación buscada por CUIT en el padrón. Si un CUIT tiene varias
   clasificaciones, se toma la más frecuente (p. ej. EDESUR tenía "Seguros" una vez y "Servicio de
   luz…" 44). Lo no encontrado queda "SIN CLASIFICAR" en naranja: nunca dejar la celda vacía.
