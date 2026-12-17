@@ -169,6 +169,10 @@ MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 MUNIM, MUNI_NOTAS = fuentes.municipal_mes()
 GBM, GB_CUBRE, GB_POR, GB_NOTAS = fuentes.gastos_bancarios()
+# Intereses por descubierto (17/12/2026): de los mismos extractos. Las facturas del banco (comisión + interés) se excluyen
+DESM, _, DES_POR, DES_NOTAS = fuentes.intereses_descubierto()
+FACT_BCO, FACT_BCO_QUEDAN = fuentes.facturas_banco_en_extracto(COMPRAS_V, GB_CUBRE)
+TARJ = fuentes.tarjetas_tys()
 # Rendimiento FCI (03/12/2026): sale SOLO del Cuadro FCI banco (resumenes de inversiones de Galicia y custodia de BBVA).
 FCIB_REND, FCIB_ARCH, FCIB_VINC, FCIB_SALDOS = fuentes.fci_banco()
 SIND = fuentes.sindicatos_tys()
@@ -257,7 +261,8 @@ LINEAS = [
     ("Agua", "Agua", COMPRAS, 1, "Mes sin factura de agua: columna AySA de la planilla de alquileres (amarillo)", "agua"),
     ("Edesur", "Luz (Edesur)", COMPRAS, 1, "", "gc"),
     ("Gastos Bancarios", "Gastos Bancarios", "Extractos del banco pasados por extractico (03-Bancos y Conciliaciones/[BANCO]/extractos_…-depurados.xlsx, imputación 'Comisiones y gastos'): única fuente (03/12)", 1, "Las facturas del banco del libro de compras NO se usan (quedan excluidas en el control 2b)", "banco"),
-    ("Intereses de Prestamos", "Intereses de Prestamos", "Cuadro de marcha de préstamos: solo intereses pagados, no la cuota (acuerdo 12/11)", 2, "Detalle por cuota en la hoja 'Préstamos'. Suma además las facturas de intereses del libro de compras (Galicia)", "pres"),
+    ("Intereses de Prestamos", "Intereses de Prestamos", "Cuadro de marcha de préstamos: solo intereses pagados, no la cuota (acuerdo 12/11)", 2, "Detalle por cuota en la hoja 'Préstamos'. Las facturas del banco del libro de compras (comisión + interés de descubierto) no se suman: ya están en el extracto. Solo quedan las de meses sin extracto", "pres"),
+    ("Intereses por descubierto", "Intereses por descubierto", "Extractos del banco pasados por extractico: imputación 'Intereses' y cargos por adelanto en cuenta corriente (17/12)", 1, "Sin IVA ni percepciones. El interés por pagar tarde la tarjeta sale del resumen de la tarjeta: ver hoja 'Tarjetas'", "descub"),
     ("Comisiones de tarjetas", "Comisiones de tarjetas", "Reportes de comisiones de tarjetas (skill a desarrollar)", 2, "Pendiente: faltan las claves de las tarjetas (consulta al cliente). En T&S hay un concepto COMIS (09/2026: $5,6 M) a revisar", "gasto"),
     ("Gastos IVA Compras", "Gastos IVA Compras", COMPRAS, 1, "", "gc"),
     ("ALQUILERES", "Alquileres", "Factura del locador en las compras del mes (costo sin IVA); sin factura: columna Contrato de 0 - ESTUDIO/Alquileres/ALQUILERES AAAA - UNIFICADO.xlsx (reunión 15/12)", 1, "Detalle por locador y alertas en la hoja 'Alquileres'. El mutuo no se toma", "alq"),
@@ -402,6 +407,8 @@ for e, n, f, fa, o, t in LINEAS:
     elif t == "pres":
         vg = valores_compras(e)
         pend = sorted({x["banco"] for x in PRES_CUOTAS if x["interes"] is None})
+        if FACT_BCO_QUEDAN:
+            o += ". Facturas del banco que quedan por falta de extracto: " + ", ".join(f"{m_[4:]}/{m_[2:4]} {v_:,.2f}" for m_, _p, v_ in FACT_BCO_QUEDAN)
         rr_linea(n, [(round((v or 0) + PRES_INT[i], 2) if (v is not None or PRES_INT[i]) else None) for i, v in enumerate(vg)], f, fa,
                  (f"Falta el interés de cuotas de {', '.join(pend)} (ver 'Préstamos'). " if pend else "") + o)
         for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]):
@@ -483,6 +490,15 @@ for e, n, f, fa, o, t in LINEAS:
         for i, bs in falta_b.items():
             if (bs or not GB_CUBRE) and _mes_con_ventas(i):
                 pintar_nivel(fila - 1, i, 0)
+    elif t == "descub":
+        falta_b = {i: [b for b, ms in sorted(GB_CUBRE.items()) if fuentes.MESES_AAAAMM[i] not in ms] for i in range(HASTA)}
+        rr_linea(n, [(round(v, 2) if i < HASTA and v is not None else None) for i, v in enumerate(DESM)], f, fa, o)
+        for i in range(HASTA):
+            if falta_b[i] or not GB_CUBRE:
+                if _mes_con_ventas(i):
+                    pintar_nivel(fila - 1, i, 0)
+            elif not DESM[i]:
+                SIN_FALTA.add((fila - 1, i))   # con todos los extractos, 0 = no hubo descubierto
     elif t == "amort":
         rr_linea(n, None, f, fa, o, formula_total=None)  # total se completa abajo (Anexo 1)
         AMORT_ROW = fila - 1
@@ -608,8 +624,8 @@ for e, n, f, fa, o, t in LINEAS:
             v = ALQ["vinc"].get(("expensas", i))
         elif t == "agua":
             v = ALQ["vinc"].get(("aysa", i)) if AGUA_NIV[i] == 2 else fuentes.VINCULO.get(("COMPRAS", i))
-        elif t == "banco":
-            v = fuentes.VINCULO.get(("BANCO", i))
+        elif t in ("banco", "descub"):
+            v = fuentes.VINCULO.get(("BANCO" if t == "banco" else "DESCUB", i))
         else:
             v = fuentes.VINCULO.get((e, i))
         if v and v[0] and os.path.exists(v[0]):
@@ -703,6 +719,29 @@ gan_f = f"DDJJ Ganancias 2025 (04-Balances y EECC/2026/Ganancias/{DDJJG})" if DD
 ant_txt = (f"04-Balances y EECC/2026/Ganancias: {ANT_G['n_vep']} cuota(s) por VEP; {ANT_G['n_comp']} 'compensado'" if ANT_G else "")
 ant_obs = (f"Se excluyen las cuotas compensadas (${ANT_G['comp']:,.2f}) para no duplicar el crédito. Revisar qué cuotas vencen después del {CIERRE[:5]}" if ANT_G else "No hay comprobantes de anticipos en 04-Balances y EECC/2026/Ganancias")
 deudas_b = [list(x) for x in CFG.get("deudas_bancarias", [])]
+# Cuentas en descubierto al cierre (17/12/2026): saldo del extracto del mes del cierre, cada banco con su línea en j)
+_bco = lambda t: (lambda b: "BBVA" if b == "FRANCES" else b)(fuentes._banco_txt(t))
+SALDOS_CIERRE, DEUDA_BCO = fuentes.saldos_al_cierre(_C), {}
+for _b, _cs in SALDOS_CIERRE.items():
+    for _cta, _s, _r in _cs:
+        _x = DEUDA_BCO.setdefault(_bco(_b) or _b, {"saldo": 0.0, "cuentas": [], "dudas": []})
+        if _s is None:
+            _x["dudas"].append(_cta or os.path.basename(_r))
+        elif _s < 0:
+            _x["saldo"] = round(_x["saldo"] - _s, 2)
+            _x["cuentas"].append(f"{_b} cuenta {_cta or 's/n'}: {_s:,.2f} ({os.path.basename(_r)})")
+for _b, _x in DEUDA_BCO.items():
+    if _x["cuentas"] and not any(_bco(d[0]) == _b for d in deudas_b):
+        deudas_b.append([f"Banco {'BBVA (Francés)' if _b == 'BBVA' else _b.title()} Cta. Cte. (saldo deudor)", None, ""])
+
+
+def deuda_banco(cta, obs):
+    """(saldo, corte, dónde, observación) de una línea de saldo deudor; sin extracto del cierre queda Pendiente."""
+    x = DEUDA_BCO.get(_bco(cta))
+    if not x or (x["dudas"] and not x["cuentas"]):
+        return None, None, "", "; ".join(filter(None, [obs, "El saldo del extracto no coincide con el saldo final del banco: revisar" if x else f"Falta el extracto de {CIERRE[3:]}"]))
+    return x["saldo"], _C, "; ".join(x["cuentas"]), "; ".join(filter(None, [obs, "" if x["cuentas"] else "Sin descubierto al cierre", "Revisar: " + ", ".join(x["dudas"]) if x["dudas"] else ""]))
+
 
 # Existencia final (17/12/2026): stock valorizado del cliente. Config "stock": {importe, vencida, valuacion, nota} manda sobre el archivo
 STK, STK_CFG = fuentes.stock_final(), CFG.get("stock") or {}
@@ -775,7 +814,7 @@ PAT = [
         ("i.4", "Tasas municipales a pagar (Seguridad e Higiene + PyP del último mes)", ant("i.4"), I4_F, 1, I4, I4_C,
          "Seguridad e Higiene, publicidad y marquesinas" if I4_F.startswith("Boletas") else f"hoja {hj}: fila {sh_f} (S&H {sh or 0:,.2f}) + fila {pyp_f} (PyP {pyp or 0:,.2f})" if PS else "", ""),
     ]),
-    ("j", "Deudas Financieras", [(f"j.{k}", cta, v25, EXTR, 1, None, None, "", obs) for k, (cta, v25, obs) in enumerate(deudas_b, 1)] + [
+    ("j", "Deudas Financieras", [(f"j.{k}", cta, v25, EXTR, 1, *deuda_banco(cta, obs)) for k, (cta, v25, obs) in enumerate(deudas_b, 1)] + [
         (f"j.{len(deudas_b) + 1}", "Préstamos bancarios (capital, sin intereses no devengados)", ant("j.prestamos"),
          "Cuadro de marcha de préstamos (bancos-bva): valor nominal sin intereses futuros", 1,
          PRES.get("capital"), PRES.get("corte") and date.fromisoformat(PRES["corte"]), PRES.get("detalle", ""),
@@ -956,6 +995,7 @@ MAPA = {
     "Gastos Bancarios": "Gastos bancarios",
     "Servicios financieros": "Gastos bancarios",
     "Intereses de Prestamos": "Intereses",
+    "Intereses por descubierto": "Intereses",
     "Intereses por facilidades de pago": "Intereses",
     "Comisiones de tarjetas": "Comisiones de tarjetas",
     "Gastos de tarjetas": "Comisiones de tarjetas",
@@ -991,7 +1031,7 @@ encabezado(cl, 5, ["Línea del Resumen de Resultados", "Cuenta del Anexo 2", "To
                    "Cuenta del Anexo 2", f"Adm. {A_ANT}", f"Comerc. {A_ANT}", f"Financ. {A_ANT}", f"Total {A_ANT}", "% Adm.", "% Com.", "% Fin."])
 r = 6
 for e, n, f, fa, o, t in LINEAS:
-    if t not in ("pres", "alq", "exp", "agua", "gasto", "gc", "matr", "sind", "muni", "banco", "planes", "amort", "boleta"):
+    if t not in ("pres", "alq", "exp", "agua", "gasto", "gc", "matr", "sind", "muni", "banco", "descub", "planes", "amort", "boleta"):
         continue
     m = MAPA.get(n, "")
     obs = ""
@@ -1436,6 +1476,30 @@ if PRES.get("vigentes") or PRES_CUOTAS:
                  ("Cuotas de préstamos sin el interés separado", sum(1 for x in PRES_CUOTAS if x["interes"] is None),
                   '=IF(C{r}=0,"OK","PENDIENTE")', "Pedir el detalle de la cuota al banco. Ver 'Préstamos'.")]
 
+# ============================================================ Tarjetas (17/12/2026): ¿se pagó el resumen en término?
+TARJ_CTRL = []
+if TARJ:
+    tj = hoja("Tarjetas", "TARJETAS DE LA SOCIEDAD — pago del resumen: T&S contra el extracto", [10, 34, 16, 14, 14, 14, 14, 14, 70])
+    tj["A4"] = ("El vencimiento es el que cargó el equipo en T&S. Si el pago es posterior, o no aparece, pedir el resumen de la tarjeta: "
+                "el interés financiero y el punitorio solo figuran ahí ('Información sobre intereses').")
+    tj["A4"].font = NOTA
+    encabezado(tj, 6, ["Mes", "Concepto (T&S)", "Importe", "Vencimiento", "Estado en T&S", "Banco", "Fecha de pago", "Días tarde", "Resultado"])
+    for _r, x in enumerate(TARJ, 7):
+        _res = ("FUERA DE TÉRMINO: pedir el resumen de la tarjeta" if (x["dias"] or 0) > 0 else "OK" if x["pago"] else "NO ENCONTRADO en los extractos depurados")
+        for j, v in enumerate([x["mes"], x["concepto"], x["importe"], x["vto"], x["estado"], x["banco"], x["pago"],
+                               max(x["dias"], 0) if x["dias"] is not None else None, _res], 1):
+            c = tj.cell(_r, j, v)
+            c.border = CAJA
+            if j == 3:
+                num(c)
+            elif j in (4, 7):
+                c.number_format = "dd/mm/yyyy"
+        if _res != "OK":
+            tj.cell(_r, 9).fill = COLOR_FALTA
+    _z = 6 + len(TARJ)
+    TARJ_CTRL = [("Tarjetas: resúmenes pagados fuera de término", f"=COUNTIF('Tarjetas'!I7:I{_z},\"FUERA*\")", '=IF(C{r}=0,"OK","REVISAR")', "Pedir el resumen de la tarjeta y cargar el interés. Ver 'Tarjetas'."),
+                 ("Tarjetas: pagos que no están en los extractos", f"=COUNTIF('Tarjetas'!I7:I{_z},\"NO ENCONTRADO*\")", '=IF(C{r}=0,"OK","PENDIENTE")', "Falta el extracto del mes o se pagó por otro medio. Ver 'Tarjetas'.")]
+
 su = wb.create_sheet("Sueldos")
 su["A1"] = "Respaldo: F.931 por mes (02-Sueldos y F.931/AAAA). Contribuciones antes de retenciones (Subtotal), acuerdo 01/12."
 su["A1"].font = NOTA
@@ -1575,6 +1639,10 @@ og.cell(r, 1, "Gastos bancarios (extractos depurados con extractico, 'Comisiones
         + ". Facturas del banco en compras (solo referencia, no van al Balance): "
         + f"{sum(COMPRAS_V.get('Gastos Bancarios', [0.0] * 12)[:HASTA]):,.2f}")
 r += 1
+og.cell(r, 1, "Intereses por descubierto (mismos extractos): " + ("; ".join(x_ for x_ in DES_NOTAS if not x_.startswith(("Tomados", "NO tomados"))) or "sin cargos")
+        + ". Facturas del banco (INTERESES PAGADOS) excluidas porque ya están en el extracto: "
+        + (", ".join(f"{m_[4:]}/{m_[2:4]} {p_[:24].strip()} {v_:,.2f}" for m_, p_, v_ in FACT_BCO) or "ninguna"))
+r += 1
 og.cell(r, 1, "Municipalidad (ABL y servicios generales, T&S): " + ("; ".join(MUNI_NOTAS) or "sin pagos de tasas municipales ni ABL"))
 r += 1
 og.cell(r, 1, "FCI (rendimiento y saldos): " + (os.path.basename(FCIB_ARCH) if FCIB_ARCH else "sin Cuadro FCI banco"))
@@ -1670,7 +1738,7 @@ CONTROLES = [
      '=IF(C{r}=0,"OK","PENDIENTE")', "Bajar las boletas a la carpeta TSH del mes. Ver 'Tasas municipales'."),
     ("Tasas municipales: boleta distinta del papel de liquidaciones", '=COUNTIF(\'Tasas municipales\'!F6:F60,"DISTINTO")+COUNTIF(\'Tasas municipales\'!F6:F60,"BOLETA DUDOSA")',
      '=IF(C{r}=0,"OK","REVISAR")', "El Balance usa la boleta; corregir el papel o revisar si hubo rectificativa."),
-] + PRES_CTRL + AXI["controles"]
+] + PRES_CTRL + TARJ_CTRL + AXI["controles"]
 for i, (t, v, res, que) in enumerate(CONTROLES):
     r = 6 + i
     ct.cell(r, 1, i + 1)
@@ -1728,6 +1796,7 @@ INDICE = [
     ("Tasas municipales", "Boleta de cada mes contra el papel: Seguridad e Higiene, publicidad y marquesinas", "01-Impuestos Mensuales/AAAAMM/TSH"),
     ("Alquileres", "Contrato, facturado y qué se tomó, por locador y mes, con alertas", "Compras del mes y 0 - ESTUDIO/Alquileres"),
     *([("Préstamos", "Capital al cierre y cuotas pagadas, con el interés separado", "Pantalla del préstamo y extractos del banco")] if PRES_HOJAS else []),
+    *([("Tarjetas", "Pago de cada resumen de tarjeta: en término, tarde o sin encontrar", "T&S Gastos Varios × extractos del banco")] if TARJ else []),
     ("Sueldos", "F.931 por mes", "PDF del F.931 (02-Sueldos y F.931)"),
 ]
 for i, (h, q, d) in enumerate(INDICE):
@@ -1756,7 +1825,7 @@ ix.cell(r + 8, 1, "Sin color = fórmula o dato copiado")
 # orden de hojas
 orden = ["Índice", "Controles", "Situación Patrimonial", "Estado de Resultados", "Evolución PN", "Flujo de Efectivo",
          "Nota 2", "Anexo 1", "Anexo 2", "Anexo 3", "Resumen Resultados", "Resumen Patrimonial", "Clasificación gastos",
-         "Origen por mes", "Ajustes", "Ganancias", *AXI["hojas"], "Compras imputadas", "Alquileres", "Tasas municipales", *PRES_HOJAS, "Sueldos"]
+         "Origen por mes", "Ajustes", "Ganancias", *AXI["hojas"], "Compras imputadas", "Alquileres", "Tasas municipales", *PRES_HOJAS, *(["Tarjetas"] if TARJ else []), "Sueldos"]
 wb._sheets = [wb[n] for n in orden]
 for n in orden[2:10]:
     wb[n].sheet_properties.tabColor = "1F3864"
