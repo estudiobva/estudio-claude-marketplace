@@ -167,3 +167,10 @@ test('Galicia: finalizados solo dice "ninguno" si el banco lo dijo', () => {
   assert.equal(f({}, 'otra cosa').estado, 'sin_leer');
   assert.equal(f([{ loanId: 1 }], '').estado, 'hay');
 });
+
+test('terminados: los bancos que no los muestran lo dicen, sin darlos por inexistentes', () => {
+  const { MODULOS } = require('../lib/prestamos');
+  for (const b of ['MACRO', 'NACION', 'PROVINCIA']) { assert.ok(MODULOS[b].sinTerminados); assert.ok(!MODULOS[b].finalizados); }
+  assert.ok(!MODULOS.PATAGONIA.sinTerminados);   // sin relevar: sigue en 'sin_leer'
+  assert.ok(MODULOS.GALICIA.finalizados);
+});

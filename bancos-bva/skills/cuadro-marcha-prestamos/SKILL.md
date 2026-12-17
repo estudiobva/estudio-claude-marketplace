@@ -16,7 +16,11 @@ description: Baja el cuadro de marcha (plan de cuotas / cronograma de amortizaci
 |---|---|
 | Galicia | "Ir a préstamos finalizados": hasta 12 meses después del último pago. El script avisa si hay; el detalle de cada uno se lee a mano en esa pantalla. |
 | Comafi | Los cancelados no se listan. Préstamos → Consultas Solicitudes guarda la solicitud (importe, tasa, sistema y plazo), no las cuotas pagadas. |
-| Macro, BBVA, Santander, Nación, Patagonia, Provincia | Pantalla de terminados sin relevar: quedan `sin_leer`. |
+| BBVA | Financiación → Préstamos online → pestaña "Cancelados". "Préstamos por convenio" es otra lista: mirarla solo si falta un préstamo que está en los extractos. |
+| Santander | Créditos → Préstamos → "Ir a todos tus préstamos" → filtro "Terminado" (24 meses). El enlace solo aparece si la empresa tiene algún préstamo en esa pantalla. Tocar el filtro con el mouse y confirmar que quedó marcado. |
+| Macro, Nación, Provincia | El banco no los muestra: `no_lo_muestra`. No quiere decir que no haya: mirar los extractos y, si aparece uno, pedir el detalle al oficial. |
+| Hipotecario | El usuario del estudio no ve el apartado de préstamos (ni vigentes). |
+| Patagonia | Sin relevar: queda `sin_leer`. |
 
 ## Cómo se corre
 
@@ -88,7 +92,7 @@ no se reintenta nunca.
 | `banco_no_cubierto` | El script no entra a ese banco: leer la pantalla con Claude in Chrome. |
 
 Además, cada sociedad trae `terminados`: `ninguno` (lo dijo el banco), `hay` (falta el detalle: queda la
-captura y lo que mandó el banco en el JSON) o `sin_leer`.
+captura y lo que mandó el banco en el JSON), `no_lo_muestra` (el banco no tiene dónde verlos) o `sin_leer`.
 
 ### Qué mirar siempre y contarle al usuario
 
@@ -97,7 +101,7 @@ captura y lo que mandó el banco en el JSON) o `sin_leer`.
 3. `resumen.control_extractos`: `el_banco_no_lo_muestra` (está en el extracto y la pantalla no lo lista),
    `banco_sin_leer` (hay préstamo en un banco que falta leer), `solo_en_banco`. `sin_debitos_recientes`
    = más de 45 días sin cuota: parece terminado, hay que conseguir el detalle.
-4. `resumen.terminados`: `falta_el_detalle` y `segun_extractos` se piden al banco; `sin_leer` se informa como no revisado.
+4. `resumen.terminados`: `falta_el_detalle` y `segun_extractos` se piden al banco; `sin_leer` se informa como no revisado y `el_banco_no_los_muestra` como no comprobable en la pantalla.
 5. Avisos `NO CIERRA` o `PLAN INCOMPLETO`: no usar ese préstamo sin mirar el PDF.
 
 Con `--cierre`, si hoy no se pudo leer una sociedad se usa su última lectura buena (hasta 30 días) y
@@ -113,9 +117,9 @@ para completar y controlar.
 
 | Banco | Estado |
 |---|---|
-| Nación (BNA+) | 52 empresas por "Ambientes". Sin préstamos en octubre y noviembre; el 03/12 y el 17/12 rechazó la clave (hay que renovarla antes de correr). Si hubiera un préstamo, lo marca `incompleta`: falta relevar esa pantalla. NUNCA `page.goto` adentro: corta la sesión. |
+| Nación (BNA+) | OK con la clave renovada el 17/12: 52 empresas por "Ambientes". Todavía no se vio un préstamo real: si lo hubiera, lo marca `incompleta` y falta relevar esa pantalla. NUNCA `page.goto` adentro: corta la sesión. |
 | Macro | OK, 53 empresas. SALIR en una empresa vuelve al selector; en el selector cierra. Si queda una sesión abierta, el banco bloquea 10 min (`sesion_activa`). A veces responde "Actualmente no es posible realizar esta operación" y deja solo el cartel: `pantalla_perdida`, vuelve a entrar solo. Plan de cuotas sin descarga: PDF de la pantalla + CSV, más tasa, monto original y fecha de alta de la solapa Detalle. |
-| Patagonia | **Clave vencida** el 04/12; el 17/12 no la rechazó pero no apareció el selector de empresas. 5 empresas (con CUIT). Lee la tabla de préstamos, pero todavía no se vio una fila real: cotejar con el PDF. Una de ellas: `sin_funcionalidad` (no tiene contratada la consulta). |
+| Patagonia | **Clave vencida** (sigue así el 17/12): no correrlo hasta renovarla. 5 empresas (con CUIT). Lee la tabla de préstamos, pero todavía no se vio una fila real: cotejar con el PDF. Una de ellas: `sin_funcionalidad` (no tiene contratada la consulta). |
 | Provincia | OK, una sola empresa. Sin plan de cuotas online; contrato mutuo da error 500 del banco. |
 | Hipotecario | Sin navegación: el usuario del estudio no tiene sección de préstamos. |
 | Galicia | OK, 58 empresas con un solo login (`--entrar-con`). Lee los datos que el banco manda en JSON: saldo, tasa y plan completo con capital, interés e IVA, más el PDF del banco. No trae la fecha de otorgamiento (sale del extracto). En el menú del préstamo también está "Pagar": el script solo toca "Mostrar detalle". La clave vence por empresa: si el usuario general la tiene vencida en una, prueba UNA vez el usuario propio de la sociedad (lista A-C) y no repite mientras la planilla de claves no cambie; si tampoco entra, queda `no_leida` (no es "sin préstamos"). |
