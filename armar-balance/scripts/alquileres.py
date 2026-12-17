@@ -111,6 +111,25 @@ def leer(carpeta, cuit_soc, meses):
     return res
 
 
+def asignar_pv(grupos, detalle, meses):
+    """Une cada punto de venta que factura alquiler (clave "CUIT PV n" de fuentes.PV_ALQUILER) al locador de la planilla
+    cuyo contrato coincide con lo facturado en más meses; con un solo locador, a ese. Sin esto se sumarían la factura y
+    el contrato. Devuelve las claves que quedaron sin locador (se listan aparte para revisar)."""
+    fac = {}
+    for i, m in enumerate(meses):
+        for x in detalle.get(m, []):
+            if " PV " in str(x[4]):
+                fac.setdefault(x[4], [0.0] * len(meses))[i] += x[5]
+    sueltos = []
+    for cu, v in fac.items():
+        puntos = [sum(1 for a, b in zip(v, g["contrato"]) if a and b and abs(a - b) <= TOL * b) for g in grupos]
+        if puntos and (max(puntos) or len(grupos) == 1):
+            grupos[puntos.index(max(puntos))]["cuits"].add(cu)
+        else:
+            sueltos.append(cu)
+    return sueltos
+
+
 def resolver(grupo, facturado, costo, con_libro, nombres=None, con_planilla=None):
     """Aplica la regla a un locador. facturado/costo: [meses] de sus facturas (total con IVA / costo sin IVA).
     Devuelve [(importe, nivel, nota)]; nivel 1 factura, 2 contrato, 0 sin dato, None nada que cargar."""

@@ -163,6 +163,8 @@ PRES_CUOTAS = PRES.get("cuotas", [])
 PRES_INT = [round(sum(x["interes"] or 0 for x in PRES_CUOTAS if x["fecha"][:7].replace("-", "") == m), 2) for m in fuentes.MESES_AAAAMM]
 ALQ = fuentes.configurar_alquileres()
 COMPRAS_V, ORIGEN, COMPARACION = fuentes.compras_por_concepto()
+alquileres.asignar_pv(ALQ["grupos"], fuentes.DETALLE_COMPRAS, fuentes.MESES_AAAAMM)
+fuentes.CUIT_LOCADORES.update(c for g in ALQ["grupos"] for c in g["cuits"])
 MATR, MATR_NOTAS = fuentes.matricula_tys()
 SINDM, SIND_POR, SIND_NOTAS = fuentes.sindicatos_mes()
 MUNIM, MUNI_NOTAS = fuentes.municipal_mes()
