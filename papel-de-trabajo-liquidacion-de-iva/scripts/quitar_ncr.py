@@ -26,7 +26,7 @@ from collections import Counter
 from openpyxl import load_workbook
 
 # NCR del listado de las droguerias: notas de credito y tambien notas de debito (ej. ND A de Monroe que forman parte
-# del listado de NCR del SharePoint y se eliminan igual; pedido 2026-11-27, Bernal 202607).
+# del listado de NCR del SharePoint y se eliminan igual; pedido 2026-11-27).
 TIPOS_NC = {3, 8, 13, 53, 112, 113, 114, 203, 2, 7, 12, 52, 115, 116, 117, 202}
 
 
