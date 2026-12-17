@@ -190,10 +190,10 @@ def main():
             for c, st in estilos.items():
                 wp.cell(r, c)._style = copy(st)
             pct = ALICUOTAS.get(sv['alicuota'])
-            # Tipos sin IVA discriminado (FC/NC/ND B y C, tiques C, recibos C): ARCA los trae solo con el
-            # Importe Total; el cuadro y la imputacion suman H - (N a S) a No Gravado. Si ademas se
-            # escribiera el exento, el comprobante quedaria contado dos veces.
-            exento = 0 if sv['tipo'] in SIN_IVA_DISCRIMINADO else imp['exen']
+            # Se carga como en Zetti (exento, neto, IVA y percepciones), tambien las FC B (pedido 2026-12-16).
+            # El cuadro y la imputacion suman a No Gravado de los tipos sin IVA discriminado solo lo que no esta
+            # en ninguna columna, asi que no se duplica.
+            exento = imp['exen']
             valores = {
                 'fecha de emision': sv['fecha'], 'tipo de comprobante': sv['tipo'], 'punto de venta': sv['pv'],
                 'numero de comprobante': sv['numero'], 'tipo doc. vendedor': 80,

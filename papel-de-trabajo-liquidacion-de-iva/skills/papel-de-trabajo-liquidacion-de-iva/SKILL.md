@@ -111,7 +111,8 @@ del período. `aviso_nro`: comprobantes con el número entero en la columna D (e
 
 **Qué NCR se eliminan:** las de la hoja "Eliminados" de la conciliación NCR del período
 (`ncr/AAAAMM-COMPRAS-SIN-NCR-<SOC>.xlsx`, circuito `conciliacion-ncr`). `quitar_ncr.py` las busca por CUIT + PV + número
-entre las notas de crédito, controla el importe y, si alguna no está o tiene otro importe, corta sin grabar.
+entre las notas de crédito **y de débito** (las ND de la droguería que están en el listado de NCR del SharePoint también se
+eliminan y no se presentan; ej. ND A de Monroe), controla el importe y, si alguna no está o tiene otro importe, corta sin grabar.
 Si el período no tiene conciliación, el script la arma con el plugin `conciliacion-ncr` (baja las NCR del SharePoint y
 concilia contra el libro; **no elimina nada en ARCA**). Si no se puede (sin archivos de la droguería, sociedad sin NCR),
 para con código 4: correr la conciliación aparte o seguir con `--desde-paso=2 --sin-ncr` (no se elimina ninguna NCR y
@@ -172,9 +173,10 @@ el resto (la fila TOTAL queda visible). No cambia datos. Suelen ser las que no v
   renglón por factura con proveedor, comprobante, fila y alícuota, y en la columna IVA `=+J<fila>*0,27` (Grav × alícuota).
   A veces todo exento ("todo exento / no gravado, sin IVA" con 0). Si se vuelve a correr, el bloque se reemplaza.
 - **Importes negativos sin ser NC:** NO se agrega; en "Compras Zetti", al costado, "No lo tomamos porque esta mal cargado".
-- **Facturas B o C de servicios** (ej. EDESUR o METROGAS FC B, sin IVA discriminado): solo Importe Total (+ percepciones),
-  Exento en 0, como las trae ARCA; el cuadro y la imputación ya suman H − N a S en No Gravado (con el exento cargado
-  quedaba contado dos veces).
+- **Facturas B de servicios** (ej. EDESUR FC B): se cargan como las carga Zetti (exento, neto, IVA y percepciones),
+  igual que las A. No pasarlas a "solo Importe Total" (pedido de la usuaria 2026-12-16). No hay facturas C de
+  servicios. El cuadro y la imputación suman en No Gravado solo lo que no está en ninguna columna, así que no se
+  duplican.
 - Columnas como las carga ARCA: Exen → Importe Exento, P/R IIBB → Perc. IIBB, P/R IVA → Perc. IVA, P/R IG → Per. Otros
   Imp. Nac., Total Neto Gravado y Total IVA. Si ya está en el Portal (CUIT + PV + número), no se duplica.
 - La columna AG queda libre; la fila TOTAL (=SUM) se rehace hasta la última fila nueva y la nota suma los agregados.
@@ -199,7 +201,7 @@ IVA, el total general), una fila libre antes del TOTAL; debajo "OTROS CONCEPTOS"
 importes en X. Letra Aptos Narrow 11; encabezado en negrita con relleno gris (blanco del tema oscurecido 15 %) de U a AD;
 recuadro grueso del encabezado al TOTAL PORTAL IVA (U a AE) y el TOTAL con línea fina arriba y gruesa abajo.
 Otros conceptos y control con líneas finas, sin relleno.
-No Gravado de los tipos sin IVA con SUMPRODUCT (H − N a S). Fórmulas
+No Gravado de los tipos sin IVA con SUMPRODUCT: lo que no está cargado en ninguna columna, H − N a S − los nueve conceptos (si vienen solo con el total, como los trae ARCA, es H − N a S). Fórmulas
 SUMIFS vivas sobre las filas 2 a la última de comprobantes; no hay Excel para recalcular, así que el script verifica
 calculando lo mismo en Python e imprime los totales y la diferencia del control (sale con código 2 si es de $1 o más).
 Si se vuelve a correr, borra lo que hay debajo de la nota y lo rehace. Informar los totales del cuadro, los
@@ -217,7 +219,7 @@ lista (ej. factura B o NC C de un proveedor CMV): agregar la fila y avisar.
 
 Nueve columnas de conceptos: Neto Gravado 0 % = T, Neto Gravado 10,5 = Y, Neto Gravado 21 = AA, Neto Gravado 27 = AC,
 No Gravado = K, Exento = L, IVA 10,5 = Z, IVA 21 = AB, IVA 27 = AD.
-Comprobantes sin IVA discriminado (tipos 6, 8, 11, 13, 15 y 111): además, sumar a No Gravado el Importe Total (H)
+Comprobantes sin IVA discriminado (tipos 6, 7, 8, 11, 12, 13, 15, 111 y los tiques 113, 114, 116 y 117 (ej. un Tique NC C)): además, sumar a No Gravado el Importe Total (H)
 menos las columnas N a S. Tipo cargado como texto (ej. "FC", servicios públicos): sumarlo en "1 - Factura A /
 SERVICIOS" con un criterio más en la fórmula, SIN modificar la columna B.
 
@@ -248,12 +250,12 @@ comprobantes), según la clasificación de la columna AG (paso 7):
 
 - **Resumen global (filas 3 a 5):** CMV (AG = "CMV"), SERVICIOS (todo lo demás) y Total. Columnas: Comprobantes,
   Neto Gravado (T + U + W + Y + AA + AC, los netos de cada alícuota; no AE, que en filas agregadas a mano suele quedar
-  vacía), No Gravado (K, y en los tipos sin IVA discriminado 6, 8, 11, 13, 15 y 111 además H − N a S, como el cuadro del
+  vacía), No Gravado (K, y en los tipos sin IVA discriminado 6, 7, 8, 11, 12, 13, 15, 111 y los tiques 113, 114, 116 y 117 (ej. un Tique NC C) además lo que no está cargado en ninguna columna, H − N a S − K − L − netos − IVA, como el cuadro del
   paso 7), Exento (L), IVA (V + X + Z + AB + AD), Percepciones y otros impuestos (N a S, todo junto) e Importe
   Total (H): neto + no gravado + exento + IVA + percepciones = Importe Total en cada fila. Si la plantilla tiene
   Importe Total en G, se agrega la columna de percepciones en G y el total pasa a H.
 - **Detalle por cuenta contable (fila 9 en adelante, CMV incluido):** Comprobantes y "gravado + exento" = K + L + T + U + Y + AA + AC
-  (más el mismo agregado de los tipos sin IVA, H − N a S, si no las facturas C quedarían en cero). **Nunca incluye
+  (más el mismo agregado de los tipos sin IVA, lo no cargado en ninguna columna, si no las facturas C quedarían en cero). **Nunca incluye
   percepciones ni otros impuestos.** Se mantienen las cuentas de la
   plantilla aunque den cero y se **agregan las que aparezcan en AG y falten**, en orden alfabético; al pie, fila Total.
 
