@@ -17,6 +17,8 @@
 //   finalizados(page)       opcional: prestamos ya terminados -> { estado: 'ninguno' | 'hay' |
 //                              'sin_leer', pantalla, datos }. Sin esta funcion, la sociedad queda
 //                              con terminados 'sin_leer': la lista de vigentes no los muestra.
+//   sinTerminados           opcional, texto: el banco no tiene donde verlos (relevado a mano).
+//                              Queda 'no_lo_muestra', que NO quiere decir que no haya.
 //   salir(page)
 
 const MODULOS = {

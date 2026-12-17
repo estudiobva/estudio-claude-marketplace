@@ -205,4 +205,7 @@ async function salir(page) {
   }
 }
 
-module.exports = { banco: 'MACRO', sesion: 'unica', empresas, entrar, listar, cuadro, salir, viva, datosDetalle };
+// Relevado el 17/12/2026.
+const sinTerminados = 'Financiaciones solo lista los préstamos vigentes, sus cuotas y comprobantes.';
+
+module.exports = { banco: 'MACRO', sesion: 'unica', empresas, entrar, listar, sinTerminados, cuadro, salir, viva, datosDetalle };

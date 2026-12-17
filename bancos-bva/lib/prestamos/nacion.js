@@ -83,4 +83,7 @@ async function salir(page) {
   } catch { /* la sesion igual vence sola en minutos */ }
 }
 
-module.exports = { banco: 'NACION', sesion: 'unica', empresas, entrar, listar, salir };
+// Relevado el 17/12/2026.
+const sinTerminados = 'Préstamos solo muestra los vigentes y el simulador.';
+
+module.exports = { banco: 'NACION', sesion: 'unica', empresas, entrar, listar, sinTerminados, salir };
