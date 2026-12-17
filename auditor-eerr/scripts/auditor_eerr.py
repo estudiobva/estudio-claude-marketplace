@@ -265,6 +265,10 @@ def f931(f):
     # ART: 'L.R.T. total a pagar' (sección VI), no el 312 de la sección VIII, que es lo que se ingresa (acuerdo del 15/12/2026)
     lrt = g(r'L\.R\.T\. total a pagar\s+' + N)
     if lrt is not None: d['c312'] = lrt
+    # Contribuciones ANTES de retenciones: 'Subtotal contribuciones' (secciones I y II), acuerdo del 01/12/2026; sin subtotal, la VIII
+    for k, o in (('c351', 'S'), ('c352', 'O')):
+        st = g(rf'Subtotal contribuciones {o}\.S\.\s+' + N)
+        if st is not None: d[k] = st
     if d['rem'] is None: return None
     return d['rem'] + sum(d[k] or 0 for k in ('c351', 'c352', 'c312', 'c028')), d
 
@@ -845,7 +849,7 @@ def c11(x):
         v = e.v(r, p)
         if abs(v - esp) > 1:
             x.add(11, p, 'Sueldos y Cargas Sociales', 'Rojo',
-                  f"Sueldos y cargas sociales de {mm(p)} no coincide con el F.931 (remuneraciones + contribuciones 351 y 352, L.R.T. total a pagar y 028).",
+                  f"Sueldos y cargas sociales de {mm(p)} no coincide con el F.931 (remuneraciones + contribuciones 351 y 352 sin restar retenciones, L.R.T. total a pagar y 028).",
                   v, round(esp, 2), celda=e.ref(r, p), fuente=f)
         x.ok(11, p)
     rat = {p: e.v(r, p) / e.val('ingresos', p) for p in x.meses if e.v(r, p) and e.val('ingresos', p) > 0 and p[4:] not in ('06', '12')}
