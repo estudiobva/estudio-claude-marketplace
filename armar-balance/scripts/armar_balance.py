@@ -679,15 +679,38 @@ ant = lambda code: N2C.get(code)
 PAPEL_M = (f"Papel de liquidaciones ({PS['archivo']}), hoja del último mes liquidado" if PS else "Papel de liquidaciones del equipo")
 pv = lambda k: (PS[k] if PS else (None, None))
 CORTE_P = d_(PS["mes"]) if PS else None
-iva_s, iva_f = pv("saldo_iva"); tec, tec_f = pv("tecnico"); lib, lib_f = pv("libre")
-ib, ib_f = pv("iibb"); sh, sh_f = pv("sh"); pyp, pyp_f = pv("pyp")
-fav = iva_s is not None and iva_s < 0
+sh, sh_f = pv("sh"); pyp, pyp_f = pv("pyp")
 r2 = lambda v: None if v is None else round(v, 2)
-D1 = r2((max(tec or 0, 0) if fav else 0) if iva_s is not None else None)
-D2 = r2(((lib or 0) if fav else 0) if iva_s is not None else None)
-I2 = r2((iva_s if iva_s > 0 else 0) if iva_s is not None else None)
-D4 = r2((-ib if ib < 0 else 0) if ib is not None else None)
-I1 = r2((ib if ib > 0 else 0) if ib is not None else None)
+_ar = lambda v: f"{v:,.2f}".translate(str.maketrans(",.", ".,"))
+# Saldos de IVA e IIBB: última DDJJ presentada hasta el cierre (22/12/2026). El papel de liquidaciones solo se compara.
+DJ = {}
+for _imp, _nom in (("iva", "IVA"), ("iibb", "IIBB")):
+    _man = (CFG.get("saldos_ddjj") or {}).get(_imp)   # AGIP, Convenio o lo que no se puede leer: {mes, archivo, presentada, saldos}
+    _x = {"avisos": [], **_man} if _man else fuentes.saldos_ddjj(_imp)
+    _obs, _s = list(_x["avisos"]), _x.get("saldos") or {}
+    if _x["mes"]:
+        if _x["mes"] != fuentes.MESES_AAAAMM[-1]:
+            _obs.append(f"Última presentada: {_x['mes'][4:]}/{_x['mes'][:4]}. Actualizar con la del cierre" +
+                        ("; si ese saldo a pagar ya se pagó, no es deuda al cierre" if max(_s.get("pagar", 0), _s.get("saldo", 0)) > 0 else ""))
+        _p = fuentes.papel_saldos(_x["mes"]) or {}
+        _v = lambda k: (_p.get(k) or (None,))[0]
+        _dif = []
+        if _imp == "iva" and _v("saldo_iva") is not None:
+            _fav = _v("saldo_iva") < 0
+            _dif = [("técnico", _s["tecnico"], max(_v("tecnico") or 0, 0) if _fav else 0),
+                    ("libre disponibilidad", _s["libre"], (_v("libre") or 0) if _fav else 0), ("a pagar", _s["pagar"], max(_v("saldo_iva"), 0))]
+        elif _imp == "iibb" and _v("iibb") is not None:
+            _dif = [("saldo", _s["saldo"], _v("iibb"))]
+        _dif = [f"{n} {_ar(b)}" for n, a, b in _dif if abs(a - b) > 1]
+        if _dif:
+            _obs.append(f"El papel de liquidaciones de {_x['mes'][4:]}/{_x['mes'][:4]} tiene otro importe: " + "; ".join(_dif))
+    DJ[_imp] = dict(s=_s, corte=d_(_x["mes"]) if _x["mes"] else None, obs="; ".join(_obs),
+                    f=f"DDJJ de {_nom} presentada, último período hasta el cierre" + (f" ({_x['archivo']})" if _x["mes"] else ""),
+                    det=f"Período {_x['mes'][4:]}/{_x['mes'][:4]}, presentada el {_x['presentada']}" if _x["mes"] else "")
+    print(f"DDJJ {_nom}: {DJ[_imp]['det'] or 'SIN DATO'} {_s} {DJ[_imp]['obs']}")
+_iva, _ib = DJ["iva"]["s"], DJ["iibb"]["s"].get("saldo")
+D1, D2, I2 = (r2(_iva.get(k)) for k in ("tecnico", "libre", "pagar"))
+D4, I1 = (None, None) if _ib is None else (r2(max(-_ib, 0)), r2(max(_ib, 0)))
 I4 = r2((sh or 0) + (pyp or 0)) if PS else None
 I4_F, I4_C = PAPEL_M + ", bloques TSH y PyP", CORTE_P
 if HASTA and BOL["seh"][HASTA - 1] is not None:   # con la boleta del último mes: lo devengado que vence después
@@ -848,14 +871,12 @@ PAT = [
         ("c.1", "Deudores por ventas", ant("c.1"), "Se pide a SOY: obras sociales y tarjetas a cobrar", 3, None, None, "", "En el pedido al cliente"),
     ]),
     ("d", "Créditos Fiscales", [
-        ("d.1", "IVA saldo técnico a favor", ant("d.1"), PAPEL_M + ", fila 'Saldo Técnico'", 1, D1, CORTE_P, f"hoja {hj}, fila {tec_f}" if PS else "", ""),
-        ("d.2", "IVA saldo de libre disponibilidad a favor", ant("d.2"), PAPEL_M + ", fila 'Saldo de Libre Disponibilidad del Período'", 1, D2, CORTE_P,
-         f"hoja {hj}, fila {lib_f}" if PS else "", f"Saldo de IVA del mes: {iva_s:,.2f} (fila {iva_f}; negativo = a favor)" if iva_s is not None else ""),
+        ("d.1", "IVA saldo técnico a favor", ant("d.1"), DJ["iva"]["f"], 1, D1, DJ["iva"]["corte"], DJ["iva"]["det"], DJ["iva"]["obs"]),
+        ("d.2", "IVA saldo de libre disponibilidad a favor", ant("d.2"), DJ["iva"]["f"], 1, D2, DJ["iva"]["corte"], DJ["iva"]["det"], DJ["iva"]["obs"]),
         ("d.3", "Saldo a favor Impuesto a las Ganancias", ant("d.3"), gan_f + ", menos lo compensado en el SCT", 1,
          None if G25.get("saldo_favor") is None else r2(G25["saldo_favor"] - (G25.get("compensado") or 0)), _fch(G25.get("fecha")),
          G25.get("nota", ""), "" if G25 else "Falta leer la DDJJ (PDF escaneado)"),
-        ("d.4", "Saldo a favor Ingresos Brutos", ant("d.4"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, D4, CORTE_P,
-         f"hoja {hj}, fila {ib_f} (negativo = a favor)" if PS else "", ""),
+        ("d.4", "Saldo a favor Ingresos Brutos", ant("d.4"), DJ["iibb"]["f"], 1, D4, DJ["iibb"]["corte"], DJ["iibb"]["det"], DJ["iibb"]["obs"]),
         ("d.5", "Crédito Ley 25.413 – saldo del ejercicio anterior", ant("d.5"), "Balance legalizado anterior − lo usado en la DDJJ de Ganancias; del remanente, 33% a crédito y el resto a pérdida", 1,
          LEY_ANT["valor"], _C if LEY_ANT["valor"] is not None else None, LEY_ANT_D, LEY_ANT_O),
         ley_linea("d.5a", "credito", "Impuesto al Crédito bancario Ley 25.413 – ejercicio en curso"),
@@ -897,8 +918,8 @@ PAT = [
          ] if x)),
     ]),
     ("i", "Deudas Fiscales", [
-        ("i.1", "IIBB a pagar", ant("i.1"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, I1, CORTE_P, f"hoja {hj}, fila {ib_f}" if PS else "", ""),
-        ("i.2", "IVA a pagar", ant("i.2"), PAPEL_M + ", fila 'SALDO DE IVA + A PAGAR / - A FAVOR'", 1, I2, CORTE_P, f"hoja {hj}, fila {iva_f}" if PS else "", ""),
+        ("i.1", "IIBB a pagar", ant("i.1"), DJ["iibb"]["f"], 1, I1, DJ["iibb"]["corte"], DJ["iibb"]["det"], DJ["iibb"]["obs"]),
+        ("i.2", "IVA a pagar", ant("i.2"), DJ["iva"]["f"], 1, I2, DJ["iva"]["corte"], DJ["iva"]["det"], DJ["iva"]["obs"]),
         ("i.3", "Provisión Impuesto a las Ganancias", ant("i.3"), "Hoja Ganancias: impuesto determinado (fórmula)", 2, None, None, "", ""),
         ("i.4", "Tasas municipales a pagar (Seguridad e Higiene + PyP del último mes)", ant("i.4"), I4_F, 1, I4, I4_C,
          "Seguridad e Higiene, publicidad y marquesinas" if I4_F.startswith("Boletas") else f"hoja {hj}: fila {sh_f} (S&H {sh or 0:,.2f}) + fila {pyp_f} (PyP {pyp or 0:,.2f})" if PS else "", ""),

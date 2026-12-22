@@ -1665,13 +1665,95 @@ def papel_pyp():
     return papel_eerr({"Publicidad": "Publicidad", "Marquesinas": "Marquesinas"})
 
 
-def papel_saldos():
-    """Saldos de IVA, IIBB y tasas del papel de liquidaciones del equipo, del último mes con crédito fiscal cargado."""
+def _leer_ddjj(t, imp, mes):
+    """({saldos}, fecha de presentación, None) de una DDJJ presentada de IVA (F.2051) o de IIBB (R-606M de ARBA), o (None, None, motivo).
+    Controla el CUIT, el período, que esté presentada y que los componentes den el saldo. Sirve para el texto del PDF y para el del OCR."""
+    t = _sin_tildes(t).lower()
+    if len(t.strip()) < 30:
+        return None, None, "imagen sin leer (el OCR corre solo en la Mac)"
+    if CUIT_FMT not in t and CUIT not in t:
+        return None, None, "no figura el CUIT de la sociedad"
+    num = lambda x: float(_re.sub(r"[.,]", "", x)) / 100   # el OCR a veces lee punto en lugar de la coma decimal
+    imps = lambda txt, pat=r"\$\s?(-?[\d.]+[.,]\d\d)(?!\d)": [num(a) for a in _re.findall(pat, txt, _re.M)]
+    if imp == "iva":
+        if "f.2051" not in t:
+            return None, None, "no es un F.2051 que se pueda leer"
+        if not _re.search(rf"\b{mes}\b", t):
+            return None, None, "es de otro período"
+        g = lambda lab: (lambda m: num(m[-1]) if m else None)(_re.findall(lab + r"\s*\$\s*(-?[\d.]+[.,]\d\d)(?!\d)", t))
+        x = dict(arca=g("saldo tecnico a favor de arca"), tecnico=g("saldo tecnico a favor del contribuyente"),
+                 previo=g("saldo a favor de libre disponibilidad del periodo anterior neto de usos"),
+                 ret=g("total de retenciones, percepciones y pagos a cuenta neto de restituciones"),
+                 libre=g("saldo de libre disponibilidad a favor del contribuyente del periodo"), pagar=g("saldo de impuesto a favor de arca"))
+        deb, cred, tprev = g("total del debito fiscal del periodo"), g("total del credito fiscal del periodo"), g("saldo tecnico a favor del contribuyente del periodo anterior")
+        if None in (x["previo"], x["ret"], deb, cred) or (x["libre"] is None and x["pagar"] is None):
+            return None, None, "no se pudieron leer los saldos"
+        x = {k: v or 0 for k, v in x.items()}
+        if abs(x["pagar"] - x["libre"] - (x["arca"] - x["previo"] - x["ret"])) > 0.05 or abs(deb - cred - (tprev or 0) - (x["arca"] - x["tecnico"])) > 0.05:
+            return None, None, "los componentes no dan el saldo"
+        f = _re.search(r"\b(\d\d/\d\d/20\d\d)\b", t)
+        return (x, f.group(1), None) if f else (None, None, "no tiene fecha de presentación")
+    if "art. 208" not in t or "saldo acumulado al cierre" not in t:   # R-606M
+        return None, None, "no es la DDJJ de ARBA (AGIP o Convenio: cargarla en el config, saldos_ddjj)"
+    if not _re.search(rf"(?<![\d/])0?{int(mes[4:])}/{mes[:4]}\b", t):
+        return None, None, "es de otro período"
+    if "cerrada" not in t:
+        return None, None, "no está cerrada"
+    v = []
+    m = _re.search(r"saldo de la dj \([^\n]*?208\)([^\n]*)\nsaldo a favor anterior([^\n]*)\nsaldo acumulado al cierre \([^)]*\)([^\n]*)", t)
+    if m and imps(m.group(1)) and imps(m.group(2)):   # renglones con su importe (OCR); el acumulado es la resta de los otros dos
+        a, b = imps(m.group(1))[0], imps(m.group(2))[0]
+        c = (imps(m.group(3)) or [round(a - b, 2)])[0]
+        v = [a, b, c] if abs(a - b - c) < 1 else []
+    if not v:   # texto del PDF en columnas: tres renglones de un importe, a − b = c (o al revés), y el excedente en cero
+        r = imps(t, r"^\$\s?(-?[\d.]+[.,]\d\d)$")
+        c = [r[i:i + 3] for i in range(len(r) - 3) if (r[i] or r[i + 1]) and abs(r[i] - r[i + 1] - r[i + 2]) < 1 and r[i + 3] == 0]
+        c = c or [r[i + 1:i + 4][::-1] for i in range(len(r) - 3) if (r[i + 3] or r[i + 2]) and abs(r[i + 3] - r[i + 2] - r[i + 1]) < 1 and r[i] == 0]
+        if len(c) != 1:
+            return None, None, "no se pudieron leer los saldos"
+        v = c[0]
+    f = _re.findall(r"\b\d\d/\d\d/20\d\d\b", t)
+    return dict(saldo=v[2]), (f[1] if len(f) > 1 else f[0] if f else ""), None
+
+
+def saldos_ddjj(imp):
+    """Saldos de la última DDJJ PRESENTADA de "iva" o "iibb" hasta el cierre (regla del 22/12/2026: no del papel de liquidaciones).
+    dict(mes, archivo, presentada, saldos, avisos); mes None = no hay ninguna que se pueda leer."""
+    pat = _re.compile(r"iva[-_ ]*d?dj|d?dj[-_ ]*iva" if imp == "iva" else r"iibb[-_ ]*(cm|agip)?[-_ ]*d?dj|d?dj[-_ ]*iibb")
+    no = _re.compile(r"acuse|vep|sicore|sire|tsh|agentes|condominio|retenciones")
+    rect = lambda f: (lambda m: (int(m.group(1) or 1) if m else 0))(_re.search(r"rect(?:ificativa|if)?\.?[-_ ]*(\d*)", _sin_tildes(os.path.basename(f)).lower()))
+    avisos = []
+    for mes in reversed(MESES_AAAAMM):
+        fs = []
+        for d in (os.path.join(IMP, mes), os.path.join(IMP, mes[:4], mes)):
+            for r, _, nombres in os.walk(d):
+                fs += [os.path.join(r, f) for f in nombres if f.lower().endswith(".pdf") and pat.search(_sin_tildes(f).lower())
+                       and not no.search(_sin_tildes(os.path.relpath(os.path.join(r, f), d)).lower())]
+        if not fs:
+            continue
+        otros = [f for f in fs if imp == "iibb" and _re.search(r"agip|iibb[-_ ]*cm", os.path.basename(f).lower())]
+        if otros:   # más de una jurisdicción: el saldo de ARBA solo no alcanza
+            return dict(mes=None, avisos=avisos + [f"{mes[4:]}/{mes[:4]}: {os.path.basename(otros[0])} es de AGIP o Convenio, cargarlo en el config (saldos_ddjj)"])
+        for f in sorted(fs, key=lambda f: (-rect(f), f)):
+            t = _pdf_texto(f) or ""
+            if len(t.strip()) < 30:
+                t = _ocr_boletas([f])[f]
+            x, fecha, motivo = _leer_ddjj(t, imp, mes)
+            if x:
+                return dict(mes=mes, archivo=os.path.basename(f), presentada=fecha, saldos=x, avisos=avisos)
+            avisos.append(f"{os.path.basename(f)}: {motivo}")
+            if motivo not in ("no figura el CUIT de la sociedad", "es de otro período", "no está cerrada", "no tiene fecha de presentación"):
+                return dict(mes=None, avisos=avisos)   # es la última y no se puede leer: queda Pendiente, no se reemplaza por una más vieja
+    return dict(mes=None, avisos=avisos or ["no hay ninguna DDJJ presentada en 01-Impuestos Mensuales"])
+
+
+def papel_saldos(mes=None):
+    """Saldos de IVA, IIBB y tasas del papel de liquidaciones del equipo, del último mes con crédito fiscal cargado (o de `mes`)."""
     arch = _papel_liquidaciones()
     if not arch:
         return None
     wb = openpyxl.load_workbook(arch, read_only=True, data_only=True)
-    for aaaamm in reversed(MESES_AAAAMM):
+    for aaaamm in [mes] if mes else reversed(MESES_AAAAMM):
         hoja = f"{aaaamm[4:]}-{aaaamm[:4]}"
         if hoja not in wb.sheetnames:
             continue
