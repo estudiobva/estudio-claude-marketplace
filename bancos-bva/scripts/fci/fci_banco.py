@@ -6,6 +6,8 @@ Fuentes (SOLO los resumenes de inversiones del banco; el extracto de la cuenta c
     inversiones-galicia a 03-Bancos y Conciliaciones/FCI/GALICIA/AAAA: posicion por fondo y movimientos.
   - BBVA (Frances): resumen de cuenta custodia (Inversiones > Cuenta custodia > Resumenes), bajado con
     inversiones-bbva a 03-Bancos y Conciliaciones/FCI/BBVA/AAAA: saldos y operaciones realizadas.
+  - Comafi: "Reporte global" de Comafi Fondos (Inversiones > Fondos Comunes de Inversion > Ingresar > Operaciones >
+    Generar reporte), en 03-Bancos y Conciliaciones/FCI/COMAFI/AAAA: operaciones con cuotapartes y valor del dia.
   - Si falta el resumen de inversiones/custodia, ese banco queda SIN DATOS y se avisa en Notas.
   - VCP de CAFCI (api.argentinadatos.com) solo para valuar un mes sin cotizacion en el resumen (queda indicado).
   - DRIVE - FCI (informacion que brinda SOY) se usa solo como CONTROL, nunca como fuente.
@@ -106,7 +108,7 @@ class VCP:
                     datos = None
                 if isinstance(datos, list):
                     break
-                if isinstance(datos, dict) and datos.get("error") == "Not found":
+                if isinstance(datos, dict) and (datos.get("error") == "Not found" or datos.get("code") == "not_found"):  # feriado: no hay archivo
                     datos = []
                     break
                 time.sleep(4 * (intento + 1))           # la API limita la velocidad
@@ -548,6 +550,80 @@ def custodia_bbva(base):
     return pos, movs, anios
 
 
+# ----------------------------------------------------------------------------------------------- Comafi: resumen de cuenta de fondos
+# "Reporte global" de Comafi Fondos (Inversiones > Fondos Comunes de Inversion > Ingresar > Operaciones > Generar reporte)
+# en 03-Bancos y Conciliaciones/FCI/COMAFI/AAAA/. Trae cada operacion con sus cuotapartes y el valor del dia.
+# OJO: "Saldos al cierre" muestra la ultima tenencia con saldo aunque despues se haya rescatado todo, y el CUIT impreso es
+# el del banco: la tenencia se arma con las cuotapartes de las operaciones.
+RE_COM_OP = re.compile(r"^(\d\d/\d\d/\d{4}) (.*?) ?(Suscripción|Rescate) (Pesos?) ([\d.]+,\d+) ([\d.]+,\d+) ([\d.]+,\d+) (\d+)$")
+RE_COM_SAL = re.compile(r"^(\d\d/\d\d/\d{4}) (.*?) ?(Pesos?) ([\d.]+,?\d*) ([\d.]+,\d+) ([\d.]+,\d+)$")
+MESES_COM = {"ENE": 1, "FEB": 2, "MAR": 3, "ABR": 4, "MAY": 5, "JUN": 6, "JUL": 7, "AGO": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DIC": 12}
+
+
+def fondos_comafi(base, vcp, notas, controles):
+    """Igual que custodia_bbva: ({fondo: {aaaamm: posicion}}, movimientos, años con archivo)."""
+    movs, ini, meses, vistas = [], collections.defaultdict(float), set(), set()
+    archivos = sorted(glob.glob(os.path.join(base, "FCI", "COMAFI", "**", "*.pdf"), recursive=True))
+    for f in archivos:
+        ls = [l.strip() for l in _texto_pdf(f).split("\n")]
+        mp = re.search(r"Per[ií]odo: 1 (\w{3})\w*\.? (\d{4}) - \d+ (\w{3})\w*\.? (\d{4})", ls[0])
+        if not mp:
+            notas.append(f"Comafi: no se pudo leer el período de {os.path.basename(f)}.")
+            continue
+        d, h = (int(mp.group(k + 1)) * 100 + MESES_COM[mp.group(k).upper()] for k in (1, 3))
+        primero = not meses or d < min(meses)
+        meses |= set(rango_meses(d, h))
+        seccion = ""
+        for i, ln in enumerate(ls):
+            if ln.startswith("Saldos al inicio"):
+                seccion = "ini"
+            elif ln == "Operaciones":
+                seccion = "ops"
+            elif ln.startswith("Saldos al cierre"):
+                seccion = "fin"
+            m = RE_COM_OP.match(ln) if seccion == "ops" else RE_COM_SAL.match(ln) if seccion == "ini" and primero else None
+            if not m:
+                continue
+            crudo = m.group(2) or f"{ls[i - 1]} {ls[i + 1]}"
+            fondo = " - ".join(x.strip() for x in re.sub(r"\s+", " ", crudo).split(" - ")[1:])
+            fondo = re.sub(r"\bclase\b", "Clase", fondo.title() if fondo.isupper() or "AHORRO" in fondo else fondo, flags=re.I)
+            if seccion == "ini":
+                ini[fondo] += num_ar(m.group(4))
+                continue
+            if m.group(8) in vistas:
+                continue
+            vistas.add(m.group(8))
+            dd, mm, aa = map(int, m.group(1).split("/"))
+            s = 1 if m.group(3) == "Suscripción" else -1
+            movs.append({"banco": "COMAFI", "fondo": fondo, "fondo_txt": fondo, "fecha": dt.date(aa, mm, dd),
+                         "tipo": "SUSCRIPCION" if s > 0 else "RESCATE", "cuotas": s * num_ar(m.group(5)), "vcp": num_ar(m.group(6)),
+                         "importe": s * num_ar(m.group(7)), "vcp_origen": "banco (resumen de fondos de Comafi)",
+                         "fuente": os.path.basename(f), "total": False})
+            if abs(num_ar(m.group(5)) * num_ar(m.group(6)) - num_ar(m.group(7))) > 20:
+                notas.append(f"Comafi {fondo} {m.group(1)}: cuotapartes × valor no da el importe de la orden {m.group(8)}.")
+    movs.sort(key=lambda o: o["fecha"])
+    pos = collections.defaultdict(dict)
+    for fondo in sorted(set(ini) | {o["fondo"] for o in movs}):
+        for o in movs:
+            if o["fondo"] == fondo:
+                vcp.poner(fondo, o["fecha"], o["vcp"], "banco (valor de la operación)")
+        cu = ini[fondo]
+        for m in sorted(meses):
+            cu += sum(o["cuotas"] for o in movs if o["fondo"] == fondo and int(o["fecha"].strftime("%Y%m")) == m)
+            if abs(cu) < 0.01:
+                cu = 0.0
+                continue
+            uh = ultimo_habil(m)
+            if not vcp.tiene(fondo, uh):
+                vcp.cargar([fondo], uh, uh)
+            v, origen = vcp.valor(fondo, uh)
+            pos[fondo][m] = {"cuotas": cu, "saldo": cu * v, "vcp": v, "fecha": uh, "fuente": origen, "ant": 0.0}
+            if cu < 0:
+                notas.append(f"Comafi {fondo} {etiqueta(m)}: la tenencia da negativa ({cu:,.4f}); falta una suscripción anterior.")
+        controles.append((f"Comafi {fondo}", f"Cuotapartes al {etiqueta(max(meses))} según las operaciones", cu, cu, 0.0, round(cu, 4)))
+    return pos, movs, {m // 100 for m in meses}, meses
+
+
 # ----------------------------------------------------------------------------------------------- armado
 def tabla_mensual(ops, apertura, meses, vcp, fondo, primera_fecha_dato):
     """Filas por mes: saldo inicial, compras, ventas, saldo final, cuotas y VCP de cierre."""
@@ -687,6 +763,26 @@ def armar(cuit, desde, hasta):
     if pos_cus or movs_cus:
         notas.append("BBVA: tenencia y operaciones del resumen de cuenta custodia de BBVA net cash "
                      "(Inversiones > Cuenta custodia > Resúmenes), bajado con navegador/inversiones-bbva-*.js.")
+    # --- Comafi: resumen de cuenta de fondos ("Reporte global" de Comafi Fondos)
+    pos_com, movs_com, anios_com, meses_com = fondos_comafi(base, vcp, notas, controles)
+    for fondo in sorted(set(pos_com) | {o["fondo"] for o in movs_com}):
+        tabla = tabla_inversiones_galicia(fondo, pos_com.get(fondo, {}), movs_com, meses, anios_com, vcp, notas, controles,
+                                          banco="Comafi", documento="resumen de fondos")
+        tabla = [(m, dict(d, o_fin=f"cuotapartes de las operaciones × valor del día: {pos_com[fondo][m]['fuente']}")
+                  if d and m in pos_com.get(fondo, {}) else d) for m, d in tabla]
+        if not any(d and (d["cu_fin"] or d["movs"] or d["cu_ini"]) for _, d in tabla):
+            continue
+        secciones.append(("COMAFI", fondo, tabla))
+        operaciones += [dict(o, saldo_cuotas=None) for o in movs_com if o["fondo"] == fondo]
+    if movs_com:
+        notas.append(f"Comafi: operaciones del 'Reporte global' de Comafi Fondos ({etiqueta(min(meses_com))} a {etiqueta(max(meses_com))}); "
+                     "la tenencia de cada fin de mes son las cuotapartes de las operaciones por el valor del último día hábil.")
+        quedan = sorted(f for f, p in pos_com.items() if max(meses_com) in p)
+        if quedan and max(meses_com) < hasta:
+            notas.append(f"Comafi: el reporte llega a {etiqueta(max(meses_com))} con saldo en {', '.join(quedan)}; falta bajar el reporte "
+                         f"hasta {etiqueta(hasta)}.")
+    elif not meses_com:
+        notas.append("Comafi: no hay reportes en FCI/COMAFI. Si la sociedad tuvo fondos en Comafi en el período, falta bajarlos y volver a correr.")
     ob, ten, caja = [], [], []
     if not (pos_cus or movs_cus):
         o_cc, t_cc, _ = ops_bbva(base)
@@ -751,13 +847,13 @@ def armar(cuit, desde, hasta):
         operaciones += [dict(o, fondo=fondo) for o in ops]
 
     if not secciones:
-        notas.append("No hay extractos de inversiones de Galicia ni resúmenes de cuenta custodia de BBVA con FCI para el período.")
+        notas.append("No hay extractos de inversiones de Galicia, resúmenes de cuenta custodia de BBVA ni reportes de Comafi Fondos con FCI para el período.")
     interp = sorted({(f, d) for f, s in vcp.serie.items() for d, (v, o) in s.items() if o != "CAFCI"} )
     return base_soc, secciones, operaciones, controles, notas, vcp
 
 
 # ----------------------------------------------------------------------------------------------- Excel
-BANCO_NOM = {"GALICIA": "GALICIA", "FRANCES": "BBVA (FRANCÉS)"}
+BANCO_NOM = {"GALICIA": "GALICIA", "FRANCES": "BBVA (FRANCÉS)", "COMAFI": "COMAFI"}
 CAB = ["Mes", "Saldo inicial", "Compra de cuotapartes", "Venta / Rescates", "Rendimiento mensual", "Saldo final",
        "% rend. s/ saldo inicial + compras", "Cuotapartes al cierre", "VCP al cierre", "Fecha VCP", "Origen VCP",
        "Saldo final SOY (control)", "Rendimiento SOY (control)", "Dif. rendimiento vs SOY"]
