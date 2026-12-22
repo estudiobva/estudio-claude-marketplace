@@ -1665,7 +1665,7 @@ def papel_pyp():
     return papel_eerr({"Publicidad": "Publicidad", "Marquesinas": "Marquesinas"})
 
 
-def _leer_ddjj(t, imp, mes):
+def _leer_ddjj(t, imp, mes, acuse=""):
     """({saldos}, fecha de presentación, None) de una DDJJ presentada de IVA (F.2051) o de IIBB (R-606M de ARBA), o (None, None, motivo).
     Controla el CUIT, el período, que esté presentada y que los componentes den el saldo. Sirve para el texto del PDF y para el del OCR."""
     t = _sin_tildes(t).lower()
@@ -1697,8 +1697,10 @@ def _leer_ddjj(t, imp, mes):
         return None, None, "no es la DDJJ de ARBA (AGIP o Convenio: cargarla en el config, saldos_ddjj)"
     if not _re.search(rf"(?<![\d/])0?{int(mes[4:])}/{mes[:4]}\b", t):
         return None, None, "es de otro período"
-    if "cerrada" not in t:
-        return None, None, "no está cerrada"
+    ac = _sin_tildes(acuse).lower()   # PDF guardado antes de cerrarla: vale si está el acuse con el mismo número de comprobante
+    con_acuse = "constancia de presentacion" in ac and any(n in ac for n in _re.findall(r"\b\d{9}\b", t))
+    if "cerrada" not in t and not con_acuse:
+        return None, None, "no está cerrada y no hay acuse de ese comprobante"
     v = []
     m = _re.search(r"saldo de la dj \([^\n]*?208\)([^\n]*)\nsaldo a favor anterior([^\n]*)\nsaldo acumulado al cierre \([^)]*\)([^\n]*)", t)
     if m and imps(m.group(1)) and imps(m.group(2)):   # renglones con su importe (OCR); el acumulado es la resta de los otros dos
@@ -1723,6 +1725,10 @@ def saldos_ddjj(imp):
     no = _re.compile(r"acuse|vep|sicore|sire|tsh|agentes|condominio|retenciones")
     rect = lambda f: (lambda m: (int(m.group(1) or 1) if m else 0))(_re.search(r"rect(?:ificativa|if)?\.?[-_ ]*(\d*)", _sin_tildes(os.path.basename(f)).lower()))
     avisos = []
+
+    def leer(f):
+        t = _pdf_texto(f) or ""
+        return t if len(t.strip()) >= 30 else _ocr_boletas([f])[f]
     for mes in reversed(MESES_AAAAMM):
         fs = []
         for d in (os.path.join(IMP, mes), os.path.join(IMP, mes[:4], mes)):
@@ -1735,14 +1741,15 @@ def saldos_ddjj(imp):
         if otros:   # más de una jurisdicción: el saldo de ARBA solo no alcanza
             return dict(mes=None, avisos=avisos + [f"{mes[4:]}/{mes[:4]}: {os.path.basename(otros[0])} es de AGIP o Convenio, cargarlo en el config (saldos_ddjj)"])
         for f in sorted(fs, key=lambda f: (-rect(f), f)):
-            t = _pdf_texto(f) or ""
-            if len(t.strip()) < 30:
-                t = _ocr_boletas([f])[f]
+            t = leer(f)
             x, fecha, motivo = _leer_ddjj(t, imp, mes)
+            if motivo and motivo.startswith("no está cerrada"):
+                ac = [os.path.join(os.path.dirname(f), a) for a in os.listdir(os.path.dirname(f)) if _re.search(r"acuse.*iibb|iibb.*acuse", a.lower()) and a.lower().endswith(".pdf")]
+                x, fecha, motivo = _leer_ddjj(t, imp, mes, "\n".join(map(leer, ac)))
             if x:
                 return dict(mes=mes, archivo=os.path.basename(f), presentada=fecha, saldos=x, avisos=avisos)
             avisos.append(f"{os.path.basename(f)}: {motivo}")
-            if motivo not in ("no figura el CUIT de la sociedad", "es de otro período", "no está cerrada", "no tiene fecha de presentación"):
+            if motivo not in ("no figura el CUIT de la sociedad", "es de otro período", "no está cerrada y no hay acuse de ese comprobante", "no tiene fecha de presentación"):
                 return dict(mes=None, avisos=avisos)   # es la última y no se puede leer: queda Pendiente, no se reemplaza por una más vieja
     return dict(mes=None, avisos=avisos or ["no hay ninguna DDJJ presentada en 01-Impuestos Mensuales"])
 
