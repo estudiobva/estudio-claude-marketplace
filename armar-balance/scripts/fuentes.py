@@ -953,10 +953,50 @@ def intereses_descubierto():
     return _de_extractos(_es_interes_banco, "DESCUB")
 
 
-def impuesto_ley_25413():
-    """Impuesto a los débitos y créditos bancarios (Ley 25.413) por mes, de los mismos extractos (17/12/2026); las
-    devoluciones restan. Ver _de_extractos."""
-    return _de_extractos(lambda im, desc: im in ("impuesto al debito", "impuesto al credito"), "LEY25413")
+def impuesto_ley_25413(cual):
+    """Impuesto Ley 25.413 por mes, de los mismos extractos (17/12/2026); las devoluciones restan. `cual` = "debito" o
+    "credito" (22/12/2026: van en dos líneas). Ver _de_extractos."""
+    return _de_extractos(lambda im, desc: im == f"impuesto al {cual}", f"LEY25413-{cual}")
+
+
+# Parte del impuesto que se computa contra Ganancias según la categoría MiPyME (Ley 27.264, art. 6; Decreto 380/2001, art. 13
+# del anexo, texto del Decreto 409/2018). Mediana = 60% solo en el tramo 1 de la industria manufacturera; el resto, régimen general.
+LEY_GENERAL = 0.33
+LEY_CATEGORIAS = {"MICRO": 1.0, "PEQUEÑA": 1.0, "MEDIANA TRAMO 1 INDUSTRIA": 0.60, "GENERAL": LEY_GENERAL}
+
+
+def ley_25413(cfg, saldo_anterior, hay_comparativo):
+    """Reglas del 22/12/2026 para el Impuesto Ley 25.413. Devuelve un dict con lo que va al Balance:
+      ejercicio en curso: débito y crédito por separado × % de la categoría MiPyME, menos lo usado para pagar anticipos (SCT);
+      ejercicio anterior: saldo del balance legalizado − lo usado en la DDJJ de Ganancias; del remanente, 33% a crédito.
+    Lo que no se computa (el resto del remanente y la parte no computable del ejercicio) va a la cuenta 'Impuesto Ley 25.413'."""
+    r2 = lambda v: None if v is None else round(v, 2)
+    cat = str(cfg.get("categoria") or "").upper().strip()
+    if cat and cat not in LEY_CATEGORIAS:
+        raise SystemExit(f"ley_25413: categoría desconocida '{cat}'. Valen: {', '.join(LEY_CATEGORIAS)}")
+    pct = cfg.get("computable", LEY_CATEGORIAS.get(cat, 1.0))
+    n = len(MESES_AAAAMM)
+    out = {"pct": pct, "categoria": cat, "lados": {}, "resultado": [0.0] * n}
+    usado = cfg.get("usado_anticipos") or {}
+    for cual in ("credito", "debito"):
+        meses, cubre, por, _ = impuesto_ley_25413(cual)
+        tot = sum(v or 0 for v in meses)
+        out["lados"][cual] = {"total": r2(tot), "usado": usado.get(cual, 0) or 0, "por": por,
+                              "valor": r2(tot * pct - (usado.get(cual, 0) or 0)) if cubre else None}
+        out["cubre"] = cubre
+        out["resultado"] = [a + (v or 0) * (1 - pct) for a, v in zip(out["resultado"], meses)]
+    # ejercicio anterior
+    sal = cfg["saldo_anterior"] if "saldo_anterior" in cfg else saldo_anterior if hay_comparativo else None
+    if hay_comparativo and sal is None:
+        sal = 0.0
+    dj = cfg.get("usado_ddjj")
+    out["ant"] = {"saldo": sal, "usado": dj, "remanente": None, "valor": None, "perdida": 0.0, "exceso": 0.0}
+    if sal is not None and (dj is not None or not sal):
+        rem = round(sal - (dj or 0), 2)
+        out["ant"].update(remanente=max(rem, 0.0), exceso=max(-rem, 0.0), valor=r2(max(rem, 0.0) * LEY_GENERAL))
+        out["ant"]["perdida"] = r2(max(rem, 0.0) - out["ant"]["valor"])
+    out["resultado"] = [r2(v) for v in out["resultado"]]
+    return out
 
 
 def _de_extractos(elige, clave):
@@ -1658,7 +1698,7 @@ def papel_saldos():
 
 
 def anticipos_ganancias():
-    """Anticipos de Ganancias por VEP (sin los compensados), desde los comprobantes de 04-Balances y EECC/2026/Ganancias."""
+    """Anticipos de Ganancias por VEP y compensados (se suman los dos, 22/12/2026), desde los comprobantes de 04-Balances y EECC/2026/Ganancias."""
     import re
     d = os.path.join(SOC_DIR, "04-Balances y EECC", "2026", "Ganancias")
     if not os.path.isdir(d):
