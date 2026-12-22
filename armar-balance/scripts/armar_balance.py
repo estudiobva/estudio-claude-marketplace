@@ -613,7 +613,7 @@ for e, n, f, fa, o, t in LINEAS:
             v = fuentes.VINCULO.get(("COMPRAS", i))
         elif e == "Sueldos y Cargas Sociales":
             x = fuentes.f931(fuentes.MESES_AAAAMM[i])
-            v = (os.path.join(fuentes.SUELDOS_DIR, fuentes.MESES_AAAAMM[i][:4], x["archivo"]), None) if x else None
+            v = (x["ruta"], None) if x else None
         elif t == "boleta":
             v = fuentes.VINCULO.get(({"Seguridad e Higiene": "SEH", "Publicidad": "PUB"}.get(e, "MARQ"), i)) or fuentes.VINCULO.get((e, i))
         elif t == "matr":

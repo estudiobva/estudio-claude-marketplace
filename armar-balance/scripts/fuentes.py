@@ -251,6 +251,17 @@ def _leer_csv_portal(path):
     return rows
 
 
+# Servicios que el equipo agrega a mano en el papel solo con el nombre (sin CUIT): se identifican por la denominación.
+SERVICIOS_SIN_CUIT = (("EDESUR", "30655116512"), ("METROGAS", "30657863676"), ("AYSA", "30709565075"),
+                      ("AGUA Y SANEAMIENTOS", "30709565075"))
+
+
+def _cuit_servicio(prov):
+    """CUIT de Edesur, Metrogas o AySA por su nombre, o "" si no es ninguno."""
+    n = _sin_tildes(prov.upper())
+    return next((c for k, c in SERVICIOS_SIN_CUIT if n.startswith(k)), "")
+
+
 def leer_papel_compras(path):
     """Todas las compras de la hoja "Compras portal iva" del papel mensual, RECLASIFICADAS desde cero con el
     Maestro de Proveedores por CUIT (reunión del 01/12/2026): la clasificación que trae el papel (columna
@@ -280,16 +291,22 @@ def leer_papel_compras(path):
     icuit, iden = h["NRO. DOC. VENDEDOR"], h.get("DENOMINACIÓN VENDEDOR", h.get("DENOMINACION VENDEDOR", 6))
     out, avisos, total = [], [], 0.0
     for r in rows[hi + 1:]:
-        if len(r) <= icuit or not hasattr(r[0], "year") or not _re.sub(r"\D", "", str(r[icuit] or "")):
+        if len(r) <= icuit or not hasattr(r[0], "year"):
             continue  # títulos, cuadros y totales (los comprobantes tienen fecha en la columna A)
         prov = str(r[iden] or "").strip()
+        cuit_fila = _re.sub(r"\D", "", str(r[icuit] or "")) or _cuit_servicio(prov)
+        if not cuit_fila and not (prov and abs(g(r, "IMPORTE TOTAL")) > 0.005):
+            continue
         # "Total Neto Gravado" del Portal IVA YA incluye el neto al 0 %: no se suma dos veces (OSDE en Sanar 1 salía duplicada)
         neto = g(r, "TOTAL NETO GRAVADO") or (sum(g(r, f"NETO GRAVADO IVA {a}") for a in alics) + g(r, "NETO GRAVADO IVA 0%"))
         costo = g(r, "IMPORTE NO GRAVADO") + g(r, "IMPORTE EXENTO") + neto
         if abs(costo) < 0.005 and abs(g(r, "TOTAL IVA")) < 0.005:
             costo = g(r, "IMPORTE TOTAL") - sum(g(r, k) for k in perc)
         total += costo
-        cl = clasificar_maestro(r[icuit])
+        if not cuit_fila:  # comprobante sin CUIT que no se reconoce: queda en el total de la hoja y el control 2b da REVISAR
+            avisos.append(f"{prov}: comprobante sin CUIT, no se imputó")
+            continue
+        cl = clasificar_maestro(cuit_fila)
         if cl:
             concepto, cuenta, estado = cl
             if estado == "Revisar":
@@ -300,8 +317,8 @@ def leer_papel_compras(path):
             vieja = _sin_tildes(str(r[col_vieja] or "").strip().upper()) if col_vieja is not None else ""
             concepto = CLASE_A_EERR.get(vieja) or CUENTA_A_EERR.get(vieja) or "GASTOS VARIOS"
             cuenta = f"(sin Maestro) {vieja or '-'}"
-            avisos.append(f"{prov} ({r[icuit]}): no está en el Maestro → {concepto} por la clasificación del papel")
-        cu = _re.sub(r"\D", "", str(r[icuit]))
+            avisos.append(f"{prov} ({cuit_fila}): no está en el Maestro → {concepto} por la clasificación del papel")
+        cu = cuit_fila
         pv = _re.sub(r"\D", "", str(r[h["PUNTO DE VENTA"]] or "")) if "PUNTO DE VENTA" in h else ""
         if (cu, int(pv or 0)) in PV_ALQUILER and abs(neto) > 0.005:
             # clave propia: no se mezcla con la mercadería del mismo CUIT; alquileres.asignar_pv la une a su locador de la planilla
@@ -1536,13 +1553,15 @@ def f931(aaaamm):
     """Datos del F.931 archivado (sección VIII) o None (lector leer_f931.py, en esta misma carpeta)."""
     _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from leer_f931 import leer
-    d = os.path.join(SUELDOS_DIR, aaaamm[:4])
-    if not os.path.isdir(d):
-        return None
-    for f in sorted(os.listdir(d)):
-        if f.startswith(aaaamm) and "931" in f and f.lower().endswith(".pdf"):
+    # la carpeta de siempre y, si el mes no está, la que quedó adentro de 01-Impuestos Mensuales
+    for d in (os.path.join(SUELDOS_DIR, aaaamm[:4]), os.path.join(IMP, "02-Sueldos y F.931", aaaamm[:4])):
+        if not os.path.isdir(d):
+            continue
+        for f in sorted(os.listdir(d)):
+            if not (f.startswith(aaaamm) and "931" in f and f.lower().endswith(".pdf")) or "acuse" in f.lower():
+                continue  # el acuse de presentación no trae los importes
             x = leer(os.path.join(d, f))
-            x["archivo"] = f
+            x["archivo"], x["ruta"] = f, os.path.join(d, f)
             # remuneración + contribuciones + ART + seguro de vida. Contribuciones ANTES de retenciones (Subtotal
             # contribuciones S.S./O.S., secciones I y II), acuerdo del 01/12/2026; sin subtotal legible, las de la sección VIII
             x["c351_bal"] = x["sub351"] if x.get("sub351") is not None else x["c351"]
