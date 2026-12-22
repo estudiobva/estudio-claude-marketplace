@@ -299,12 +299,14 @@ async function leerObligaciones(mf) {
       const idx = (re) => hs.findIndex(h => re.test(h));
       const iImp = idx(/^Imp(\.|uesto)/i), iCpto = idx(/^(Cpto|Concepto)/i), iSub = idx(/^Sub/i);
       const iAnio = idx(/^A.o/i), iMes = idx(/^Mes/i), iVto = idx(/Vto|Venc/i), iPer = idx(/Per.odo/i);
+      // Importe con que la obligacion entro al plan (para saber cuanto resarcitorio trae adentro).
+      const iMonto = idx(/Monto|Importe/i);
       for (const r of t.querySelectorAll('tbody tr')) {
         const c = [...r.cells].map(x => norm(x.textContent));
         if (c.length < hs.length - 1) continue;
         const g = (i) => (i >= 0 ? c[i] || '' : '');
         const o = { impuesto: g(iImp), concepto: g(iCpto), subconcepto: g(iSub),
-                    anio: g(iAnio), mes: g(iMes), periodo: g(iPer), vencimiento: g(iVto) };
+                    anio: g(iAnio), mes: g(iMes), periodo: g(iPer), vencimiento: g(iVto), importe: g(iMonto) };
         const k = JSON.stringify(o);
         if ((o.impuesto || o.concepto) && !vistos.has(k)) { vistos.add(k); out.push(o); }
       }
