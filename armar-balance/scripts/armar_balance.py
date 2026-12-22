@@ -192,6 +192,9 @@ for _i, _v in enumerate((PAPEL_EERR or {}).get("Seguridad e Higiene") or []):
         BOL["seh"][_i] = None
 PLAN_PEND, PLAN_DET, PLAN_INT = fuentes.planes()
 INTF = fuentes.intereses_fiscales()
+# Impuesto Ley 25.413 (reglas del 22/12/2026). Config "ley_25413": {categoria, desde, saldo_anterior, usado_ddjj, usado_anticipos: {credito, debito}, sct, nota}
+LEY_CFG = CFG.get("ley_25413") or {}
+LEY = fuentes.ley_25413(LEY_CFG, (COMP.get("nota2") or {}).get("d.5"), bool(COMP))
 F931_CARGADOS = []
 F931_ULT = next(((m, x) for m in reversed(fuentes.MESES_AAAAMM) for x in [fuentes.f931(m)] if x), (None, None))
 NCR = {m: fuentes.ncr_papel(m) for m in fuentes.MESES_AAAAMM if ORIGEN.get(m, ("",))[0] == "Papel"}
@@ -293,6 +296,7 @@ LINEAS = [
     ("PUBLICIDAD COMPRAS", "Publicidad comprada (cartelería, folletos)", COMPRAS, 1, "Cuentas PUBLICIDAD del Maestro; la tasa va en Publicidad y Propaganda", "gc"),
     ("Intereses por Facilidades de Pago", "Intereses por facilidades de pago", "Mis Facilidades ARCA: cuotas pagadas, total pagado − capital, con el resarcitorio de las pagadas fuera de término (0 - ESTUDIO/INFORME_PLANES_FACILIDADES, hojas DETALLE CUOTAS y DETALLE CERRADOS)", 2, (f"PROVISORIO: informe al {(fuentes.PLANES_INT_FECHA or fuentes.PLANES_FECHA):%d/%m/%Y}; faltan las cuotas posteriores y los planes de ARBA. " + ("FALTAN los planes cancelados y caducos: volver a correr planes-facilidades-arca" if fuentes.PLANES_CERRADOS is None else "Incluye planes cancelados/caducos: " + "; ".join(fuentes.PLANES_CERRADOS) if fuentes.PLANES_CERRADOS else "Sin planes cancelados ni caducos con cuotas en el ejercicio") + (". Incluye intereses por pago fuera de término: " + "; ".join(fuentes.PLANES_TARDE) if fuentes.PLANES_TARDE else "")) if fuentes.PLANES_FECHA else "PROVISORIO: sin informe de planes", "planes"),
     ("INTERESES FISCALES", "Intereses fiscales", "Resarcitorios de ARCA: incluidos en el capital de planes hechos en el ejercicio (Mis Facilidades), pagados por VEP y compensados (SCT). Planilla 'Intereses fiscales' de la carpeta del cierre", 1, "Reunión 15/12, regla del 17/12. " + ("; ".join(INTF["notas"]) if INTF["notas"] else "Sin resarcitorios en lo relevado") + ("" if INTF["sct"] else ". FALTA la planilla con el SCT de la sociedad") + ("" if fuentes.PLANES else ". FALTAN los planes: Mis Facilidades sin relevar") + ". No incluye intereses de ARBA ni AGIP. Lo pendiente de pago en el SCT no va a resultados", "intfis"),
+    ("IMPUESTO LEY 25413", "Impuesto Ley 25.413", "Lo que no se computa contra Ganancias: 67% del remanente del ejercicio anterior (balance legalizado − DDJJ de Ganancias) y la parte no computable del ejercicio según la categoría MiPyME (extractos)", 1, "Regla del 22/12. El remanente anterior va en el último mes. Lo computable está en Resumen Patrimonial d.5, d.5a y d.5b", "ley"),
     ("Indemnización por Despido", "Indemnización por despido", "Pedido al cliente (liquidación final)", 3, "", "gasto"),
     ("AMORTIZACION", "Amortización bienes de uso", "Anexo 1 (amortización del ejercicio)", 4, "Sale del Anexo 1", "amort"),
 ]
@@ -475,6 +479,14 @@ for e, n, f, fa, o, t in LINEAS:
         rr_linea(n, INTF["meses"], f, fa, o)
         if INTF["sct"] and fuentes.PLANES:
             SIN_FALTA.update((fila - 1, i) for i in range(HASTA) if not INTF["meses"][i])   # todo leído: vacío = no hubo
+    elif t == "ley":
+        vals = list(LEY["resultado"])
+        vals[-1] = round(vals[-1] + LEY["ant"]["perdida"], 2)
+        rr_linea(n, [v or None for v in vals], f, fa, (f"Categoría {LEY['categoria'].capitalize()}: se computa el {LEY['pct']:.0%}. " if LEY["categoria"] else "FALTA la categoría MiPyME. ")
+                 + (f"Remanente anterior: {LEY['ant']['remanente']:,.2f}. " if LEY["ant"]["remanente"] is not None else "FALTA lo usado en la DDJJ de Ganancias anterior. ") + o)
+        SIN_FALTA.update((fila - 1, i) for i in range(12) if not vals[i])   # con el 100% computable no hay pérdida
+        if LEY["ant"]["perdida"]:
+            rr.cell(fila - 1, 13).comment = Comment(f"Incluye {LEY['ant']['perdida']:,.2f}: 67% del remanente del ejercicio anterior", "armar-balance")
     elif t == "matr":
         rr_linea(n, [(v if i < HASTA else None) for i, v in enumerate(MATR)], f, fa, o)
     elif t == "sind":
@@ -667,15 +679,38 @@ ant = lambda code: N2C.get(code)
 PAPEL_M = (f"Papel de liquidaciones ({PS['archivo']}), hoja del último mes liquidado" if PS else "Papel de liquidaciones del equipo")
 pv = lambda k: (PS[k] if PS else (None, None))
 CORTE_P = d_(PS["mes"]) if PS else None
-iva_s, iva_f = pv("saldo_iva"); tec, tec_f = pv("tecnico"); lib, lib_f = pv("libre")
-ib, ib_f = pv("iibb"); sh, sh_f = pv("sh"); pyp, pyp_f = pv("pyp")
-fav = iva_s is not None and iva_s < 0
+sh, sh_f = pv("sh"); pyp, pyp_f = pv("pyp")
 r2 = lambda v: None if v is None else round(v, 2)
-D1 = r2((max(tec or 0, 0) if fav else 0) if iva_s is not None else None)
-D2 = r2(((lib or 0) if fav else 0) if iva_s is not None else None)
-I2 = r2((iva_s if iva_s > 0 else 0) if iva_s is not None else None)
-D4 = r2((-ib if ib < 0 else 0) if ib is not None else None)
-I1 = r2((ib if ib > 0 else 0) if ib is not None else None)
+_ar = lambda v: f"{v:,.2f}".translate(str.maketrans(",.", ".,"))
+# Saldos de IVA e IIBB: última DDJJ presentada hasta el cierre (22/12/2026). El papel de liquidaciones solo se compara.
+DJ = {}
+for _imp, _nom in (("iva", "IVA"), ("iibb", "IIBB")):
+    _man = (CFG.get("saldos_ddjj") or {}).get(_imp)   # AGIP, Convenio o lo que no se puede leer: {mes, archivo, presentada, saldos}
+    _x = {"avisos": [], **_man} if _man else fuentes.saldos_ddjj(_imp)
+    _obs, _s = list(_x["avisos"]), _x.get("saldos") or {}
+    if _x["mes"]:
+        if _x["mes"] != fuentes.MESES_AAAAMM[-1]:
+            _obs.append(f"Última presentada: {_x['mes'][4:]}/{_x['mes'][:4]}. Actualizar con la del cierre" +
+                        ("; si ese saldo a pagar ya se pagó, no es deuda al cierre" if max(_s.get("pagar", 0), _s.get("saldo", 0)) > 0 else ""))
+        _p = fuentes.papel_saldos(_x["mes"]) or {}
+        _v = lambda k: (_p.get(k) or (None,))[0]
+        _dif = []
+        if _imp == "iva" and _v("saldo_iva") is not None:
+            _fav = _v("saldo_iva") < 0
+            _dif = [("técnico", _s["tecnico"], max(_v("tecnico") or 0, 0) if _fav else 0),
+                    ("libre disponibilidad", _s["libre"], (_v("libre") or 0) if _fav else 0), ("a pagar", _s["pagar"], max(_v("saldo_iva"), 0))]
+        elif _imp == "iibb" and _v("iibb") is not None:
+            _dif = [("saldo", _s["saldo"], _v("iibb"))]
+        _dif = [f"{n} {_ar(b)}" for n, a, b in _dif if abs(a - b) > 1]
+        if _dif:
+            _obs.append(f"El papel de liquidaciones de {_x['mes'][4:]}/{_x['mes'][:4]} tiene otro importe: " + "; ".join(_dif))
+    DJ[_imp] = dict(s=_s, corte=d_(_x["mes"]) if _x["mes"] else None, obs="; ".join(_obs),
+                    f=f"DDJJ de {_nom} presentada, último período hasta el cierre" + (f" ({_x['archivo']})" if _x["mes"] else ""),
+                    det=f"Período {_x['mes'][4:]}/{_x['mes'][:4]}, presentada el {_x['presentada']}" if _x["mes"] else "")
+    print(f"DDJJ {_nom}: {DJ[_imp]['det'] or 'SIN DATO'} {_s} {DJ[_imp]['obs']}")
+_iva, _ib = DJ["iva"]["s"], DJ["iibb"]["s"].get("saldo")
+D1, D2, I2 = (r2(_iva.get(k)) for k in ("tecnico", "libre", "pagar"))
+D4, I1 = (None, None) if _ib is None else (r2(max(-_ib, 0)), r2(max(_ib, 0)))
 I4 = r2((sh or 0) + (pyp or 0)) if PS else None
 I4_F, I4_C = PAPEL_M + ", bloques TSH y PyP", CORTE_P
 if HASTA and BOL["seh"][HASTA - 1] is not None:   # con la boleta del último mes: lo devengado que vence después
@@ -724,21 +759,41 @@ for k, (cta, v25, obs) in enumerate(bancos):
         nota = "En la unidad no hay extractos de este banco: confirmar si sigue abierta"
     filas_a.append((cod, cta, v25, EXTR, 1, val, corte, donde, "; ".join(filter(None, [obs, nota]))))
 
-# Impuesto Ley 25.413 del ejercicio (17/12/2026), crédito contra Ganancias. Config "ley_25413": {"computable": 1, "nota": ""}
-LEYM, LEY_CUBRE, LEY_POR, _ = fuentes.impuesto_ley_25413()
-LEY_CFG = CFG.get("ley_25413") or {}
-LEY_PCT = LEY_CFG.get("computable", 1)
-LEY_V = r2(sum(v or 0 for v in LEYM) * LEY_PCT) if LEY_CUBRE else None
+# Bancos en moneda extranjera (22/12/2026): config "moneda_extranjera": {importe (en pesos), corte, detalle, obs}
+ME = CFG.get("moneda_extranjera") or {}
+_fch = lambda x: x and date.fromisoformat(x)
+filas_a.append(("a.me", "Bancos en moneda extranjera", ant("a.me"), "Extracto de la cuenta en moneda extranjera × tipo de cambio comprador del cierre", 2,
+                ME.get("importe"), _fch(ME.get("corte")), ME.get("detalle", ""), ME.get("obs", "") if ME else "Confirmar si la sociedad tiene cuentas en moneda extranjera"))
+
+# Impuesto Ley 25.413 (22/12/2026): saldo anterior, crédito y débito en líneas separadas. Cálculo en fuentes.ley_25413
+LEY_CUBRE, LEY_PCT, LEY_ANT = LEY["cubre"], LEY["pct"], LEY["ant"]
 LEY_FALTA = []
 for b, ms in sorted(LEY_CUBRE.items()):
     f = [m for m in fuentes.MESES_AAAAMM if m not in ms]
     if f:
         LEY_FALTA.append(f"{b} " + (f"{len(f)} meses (de {f[0][4:]}/{f[0][:4]} a {f[-1][4:]}/{f[-1][:4]})" if len(f) > 3
                                     else ", ".join(f"{m[4:]}/{m[:4]}" for m in f)))
-LEY_DONDE = "; ".join(f"{b}: {sum(v or 0 for v in vs):,.2f}" for b, vs in sorted(LEY_POR.items()))
-LEY_OBS = "; ".join(filter(None, [
-    LEY_CFG.get("nota") or (f"Computable al {LEY_PCT:.0%}" + (": confirmar que tenga certificado MiPyME vigente" if LEY_PCT == 1 else "")),
-    "INCOMPLETO, faltan extractos: " + "; ".join(LEY_FALTA) if LEY_FALTA else ""])) if LEY_CUBRE else "Sin extractos depurados"
+LEY_NOM = {"MICRO": "Microempresa", "PEQUEÑA": "Pequeña empresa", "GENERAL": "Régimen general"}.get(LEY["categoria"], LEY["categoria"].capitalize())
+LEY_CAT = (f"{LEY_NOM} desde {LEY_CFG.get('desde', 's/d')} (Sistema Registral de ARCA): se computa el {LEY_PCT:.0%}" if LEY["categoria"]
+           else f"FALTA la categoría MiPyME: se tomó el {LEY_PCT:.0%}")
+
+
+def ley_linea(cod, cual, nombre):
+    x = LEY["lados"][cual]
+    donde = f"Total del ejercicio {x['total']:,.2f}. " + "; ".join(f"{b}: {sum(v or 0 for v in vs):,.2f}" for b, vs in sorted(x["por"].items()))
+    obs = "; ".join(filter(None, [
+        LEY_CAT, f"Menos {x['usado']:,.2f} usado para pagar anticipos" if x["usado"] else LEY_CFG.get("sct") or "FALTA controlar en el SCT si se usó para pagar anticipos",
+        "INCOMPLETO, faltan extractos: " + "; ".join(LEY_FALTA) if LEY_FALTA else "", LEY_CFG.get("nota", "")])) if LEY_CUBRE else "Sin extractos depurados"
+    return (cod, nombre, None, f"Extractos bancarios: impuesto al {'crédito' if cual == 'credito' else 'débito'} del ejercicio × % de la categoría MiPyME, menos lo usado en anticipos (SCT)", 1,
+            x["valor"], _C if x["valor"] is not None else None, donde if LEY_CUBRE else "", obs)
+
+
+if LEY_ANT["valor"] is None:
+    LEY_ANT_D, LEY_ANT_O = "", "Falta lo usado en la DDJJ de Ganancias anterior (config ley_25413.usado_ddjj)" if LEY_ANT["saldo"] else "Falta el balance legalizado anterior"
+else:
+    LEY_ANT_D = f"Saldo del balance {LEY_ANT['saldo']:,.2f} − usado en la DDJJ de Ganancias {LEY_ANT['usado'] or 0:,.2f} = remanente {LEY_ANT['remanente']:,.2f}"
+    LEY_ANT_O = (f"33% a crédito y {LEY_ANT['perdida']:,.2f} a la cuenta 'Impuesto Ley 25.413'" if LEY_ANT["remanente"] else "Sin remanente") + \
+                (f". REVISAR: la DDJJ usó {LEY_ANT['exceso']:,.2f} más que el saldo del balance" if LEY_ANT["exceso"] else "")
 
 NOM_FCI = {"FRANCES": "FCI BBVA (Francés)", "COMAFI": "FCI Comafi", "GALICIA": "FCI Galicia", "HSBC": "FCI HSBC"}
 fci25 = CFG.get("fci_2025", {})
@@ -765,7 +820,7 @@ PRES = CFG.get("prestamos") or {}
 ANTC = CFG.get("anticipos_ganancias") or {}  # si está, pisa lo que sale de los comprobantes de la carpeta Ganancias
 gan_f = f"DDJJ Ganancias 2025 (04-Balances y EECC/2026/Ganancias/{DDJJG})" if DDJJG else "DDJJ Ganancias del ejercicio anterior (no está en 04-Balances y EECC/2026/Ganancias)"
 ant_txt = (f"04-Balances y EECC/2026/Ganancias: {ANT_G['n_vep']} cuota(s) por VEP; {ANT_G['n_comp']} 'compensado'" if ANT_G else "")
-ant_obs = (f"Se excluyen las cuotas compensadas (${ANT_G['comp']:,.2f}) para no duplicar el crédito. Revisar qué cuotas vencen después del {CIERRE[:5]}" if ANT_G else "No hay comprobantes de anticipos en 04-Balances y EECC/2026/Ganancias")
+ant_obs = (f"Incluye las cuotas compensadas (${ANT_G['comp']:,.2f}). Falta controlarlo contra el SCT" if ANT_G else "No hay comprobantes de anticipos en 04-Balances y EECC/2026/Ganancias")
 deudas_b = [list(x) for x in CFG.get("deudas_bancarias", [])]
 # Cuentas en descubierto al cierre (17/12/2026): saldo del extracto del mes del cierre, cada banco con su línea en j)
 _bco = lambda t: (lambda b: "BBVA" if b == "FRANCES" else b)(fuentes._banco_txt(t))
@@ -803,28 +858,35 @@ else:
     STK_DONDE, STK_OBS = "", f"Sin existencia final: {STK['motivo']}"
     print(f"AVISO existencia final: {STK['motivo']}", file=sys.stderr)
 
+HASTA_CIERRE = fuentes.MESES_AAAAMM[-1]
+SIND_FALTA = fuentes.sind_faltantes([d.split()[0] for d in SIND[2]])
+# Agente de recaudación (22/12/2026): config "agente_recaudacion": {importe, corte, detalle, obs}
+AGR = CFG.get("agente_recaudacion") or {}
+
 # (código, cuenta, saldo 2025, fuente acordada, fase, saldo según fuente, corte, dónde está el dato, observación)
 PAT = [
     ("a", "Caja y Bancos", filas_a),
     ("b", "Inversiones", filas_b),
     ("c", "Créditos por Ventas", [
-        ("c.1", "Deudores por ventas", ant("c.1"), "Pedido a la farmacia / SETI: obras sociales y tarjetas a cobrar", 3, None, None, "", "En el pedido al cliente"),
+        ("c.1", "Deudores por ventas", ant("c.1"), "Se pide a SOY: obras sociales y tarjetas a cobrar", 3, None, None, "", "En el pedido al cliente"),
     ]),
     ("d", "Créditos Fiscales", [
-        ("d.1", "IVA saldo técnico a favor", ant("d.1"), PAPEL_M + ", fila 'Saldo Técnico'", 1, D1, CORTE_P, f"hoja {hj}, fila {tec_f}" if PS else "", ""),
-        ("d.2", "IVA saldo de libre disponibilidad a favor", ant("d.2"), PAPEL_M + ", fila 'Saldo de Libre Disponibilidad del Período'", 1, D2, CORTE_P,
-         f"hoja {hj}, fila {lib_f}" if PS else "", f"Saldo de IVA del mes: {iva_s:,.2f} (fila {iva_f}; negativo = a favor)" if iva_s is not None else ""),
-        ("d.3", "Saldo a favor Impuesto a las Ganancias", ant("d.3"), gan_f, 1, G25.get("saldo_favor"), G25.get("fecha") and date.fromisoformat(G25["fecha"]),
+        ("d.1", "IVA saldo técnico a favor", ant("d.1"), DJ["iva"]["f"], 1, D1, DJ["iva"]["corte"], DJ["iva"]["det"], DJ["iva"]["obs"]),
+        ("d.2", "IVA saldo de libre disponibilidad a favor", ant("d.2"), DJ["iva"]["f"], 1, D2, DJ["iva"]["corte"], DJ["iva"]["det"], DJ["iva"]["obs"]),
+        ("d.3", "Saldo a favor Impuesto a las Ganancias", ant("d.3"), gan_f + ", menos lo compensado en el SCT", 1,
+         None if G25.get("saldo_favor") is None else r2(G25["saldo_favor"] - (G25.get("compensado") or 0)), _fch(G25.get("fecha")),
          G25.get("nota", ""), "" if G25 else "Falta leer la DDJJ (PDF escaneado)"),
-        ("d.4", "Saldo a favor Ingresos Brutos", ant("d.4"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, D4, CORTE_P,
-         f"hoja {hj}, fila {ib_f} (negativo = a favor)" if PS else "", ""),
-        ("d.5", "Crédito por Impuesto a los Débitos y Créditos Bancarios", ant("d.5"), "Extractos bancarios: impuesto Ley 25.413 del ejercicio (100% computable si es PyME)", 2, LEY_V, _C if LEY_V is not None else None, LEY_DONDE, LEY_OBS),
+        ("d.4", "Saldo a favor Ingresos Brutos", ant("d.4"), DJ["iibb"]["f"], 1, D4, DJ["iibb"]["corte"], DJ["iibb"]["det"], DJ["iibb"]["obs"]),
+        ("d.5", "Crédito Ley 25.413 – saldo del ejercicio anterior", ant("d.5"), "Balance legalizado anterior − lo usado en la DDJJ de Ganancias; del remanente, 33% a crédito y el resto a pérdida", 1,
+         LEY_ANT["valor"], _C if LEY_ANT["valor"] is not None else None, LEY_ANT_D, LEY_ANT_O),
+        ley_linea("d.5a", "credito", "Impuesto al Crédito bancario Ley 25.413 – ejercicio en curso"),
+        ley_linea("d.5b", "debito", "Impuesto al Débito bancario Ley 25.413 – ejercicio en curso"),
         ("d.6", "Retenciones Impuesto a las Ganancias", ant("d.6"), "Mis Retenciones ARCA (fisco-ar arca-mis-retenciones), impuesto 217, fechas del ejercicio", 1,
          RET.get("importe"), RET.get("corte") and date.fromisoformat(RET["corte"]),
          f"{RET.get('cantidad')} retenciones del {RET.get('desde')} al {RET.get('hasta')} (consulta del {RET.get('consulta')})" if RET else "",
          RET.get("obs", "") if RET else "Falta correr la consulta (config: retenciones_ganancias)"),
-        ("d.7", "Anticipos Impuesto a las Ganancias", ant("d.7"), "SCT ARCA: anticipos del ejercicio MENOS los compensados (acuerdo 12/11)", 1,
-         ANTC.get("importe") if ANTC else (ANT_G and ANT_G["vep"]),
+        ("d.7", "Anticipos Impuesto a las Ganancias", ant("d.7"), "SCT ARCA: todos los anticipos del ejercicio, pagados o compensados (22/12)", 1,
+         ANTC.get("importe") if ANTC else (ANT_G and r2(ANT_G["vep"] + ANT_G["comp"])),
          (ANTC.get("corte") and date.fromisoformat(ANTC["corte"])) if ANTC else (ANT_G and date(2026, 11, 19)),
          ANTC.get("detalle", "") if ANTC else ant_txt, ANTC.get("obs", "") if ANTC else ant_obs),
     ]),
@@ -838,16 +900,16 @@ PAT = [
         ("f.2", "Impuesto diferido – ajuste por inflación impositivo", ant("f.2"), "Hoja Ganancias: sesión aparte con el socio a cargo", 4, None, None, "", ""),
     ]),
     ("g", "Deudas Comerciales", [
-        ("g.1", "Proveedores", ant("g.1"), "Cuentas corrientes de proveedores: compras + pagos bancarios + NC comerciales", 2, None, None, "", "Módulo de cuentas corrientes a desarrollar"),
+        ("g.1", "Proveedores", ant("g.1"), "Se pide a SOY: saldo de proveedores al cierre", 3, None, None, "", ""),
     ]),
     ("h", "Deudas Sociales", [
-        ("h.1", "Sueldos a pagar", ant("h.1"), "SETI / planilla de sueldos del equipo (02-Sueldos y F.931/2026, fila 'Sueldos a Pagar')", 2, None, None, "", ""),
-        ("h.2", "Cargas sociales a pagar (F.931 del último mes)", ant("h.2"), "F.931 de noviembre (aportes + contribuciones + ART)", 1,
-         F931_ULT[1] and round(F931_ULT[1]["a_pagar"], 2), F931_ULT[0] and d_(F931_ULT[0]),
-         f"02-Sueldos y F.931/2026/{F931_ULT[1]['archivo']}: 301 + 302 + 351 + 352 + 312" if F931_ULT[1] else "", f"Último F.931 en la unidad: {F931_ULT[0]}"),
-        ("h.3", "Sindicatos y obras sociales a pagar", ant("h.3"), "T&S: último pago de cada concepto (FATFA, OSPF, ADEF)", 2, SIND[0], SIND[1] and d_(SIND[1]),
-         ("ZETTI - GASTOS VARIOS.xlsx, hoja Resumen: " + "; ".join(SIND[2])) if SIND[1] else "",
-         "Referencia: el último pago de cada concepto en T&S; el corte es el mes más viejo usado" + ("; sin pagos en T&S de " + ", ".join(fuentes.sind_faltantes([d.split()[0] for d in SIND[2]])) if fuentes.sind_faltantes([d.split()[0] for d in SIND[2]]) else "")),
+        ("h.1", "Sueldos, cargas sociales y sindicatos a pagar", None if all(ant(k) is None for k in ("h.1", "h.2", "h.3")) else sum(ant(k) or 0 for k in ("h.1", "h.2", "h.3")),
+         "Costo del Balance del último mes (hoja Sueldos) + sindicatos (22/12)", 1,
+         F931_ULT[1] and r2(F931_ULT[1]["costo_eerr"] + (SIND[0] or 0)), F931_ULT[0] and d_(F931_ULT[0]),
+         "; ".join(filter(None, [f"02-Sueldos y F.931/{F931_ULT[0][:4]}/{F931_ULT[1]['archivo']}: {F931_ULT[1]['costo_eerr']:,.2f}" if F931_ULT[1] else "",
+                                 "Sindicatos (T&S): " + "; ".join(SIND[2]) if SIND[1] else ""])),
+         "; ".join(filter(None, [f"Último F.931 en la unidad: {F931_ULT[0]}" if F931_ULT[0] != HASTA_CIERRE else "",
+                                 "Sin pagos en T&S de " + ", ".join(SIND_FALTA) if SIND_FALTA else ""]))),
         ("h.4", "Planes de facilidades de pago ARCA", ant("h.4"), "Mis Facilidades ARCA: capital pendiente, sin intereses futuros", 1, PLAN_PEND if PLAN_DET else None,
          fuentes.PLANES_CORTE if PLAN_DET else None, f"0 - ESTUDIO/{os.path.basename(fuentes.PLANES)}, hoja PLANES VIGENTES" if PLAN_DET else "",
          "; ".join(x for x in [
@@ -856,11 +918,13 @@ PAT = [
          ] if x)),
     ]),
     ("i", "Deudas Fiscales", [
-        ("i.1", "IIBB a pagar", ant("i.1"), PAPEL_M + ", fila 'SALDO A FAVOR / (A PAGAR)'", 1, I1, CORTE_P, f"hoja {hj}, fila {ib_f}" if PS else "", ""),
-        ("i.2", "IVA a pagar", ant("i.2"), PAPEL_M + ", fila 'SALDO DE IVA + A PAGAR / - A FAVOR'", 1, I2, CORTE_P, f"hoja {hj}, fila {iva_f}" if PS else "", ""),
+        ("i.1", "IIBB a pagar", ant("i.1"), DJ["iibb"]["f"], 1, I1, DJ["iibb"]["corte"], DJ["iibb"]["det"], DJ["iibb"]["obs"]),
+        ("i.2", "IVA a pagar", ant("i.2"), DJ["iva"]["f"], 1, I2, DJ["iva"]["corte"], DJ["iva"]["det"], DJ["iva"]["obs"]),
         ("i.3", "Provisión Impuesto a las Ganancias", ant("i.3"), "Hoja Ganancias: impuesto determinado (fórmula)", 2, None, None, "", ""),
         ("i.4", "Tasas municipales a pagar (Seguridad e Higiene + PyP del último mes)", ant("i.4"), I4_F, 1, I4, I4_C,
          "Seguridad e Higiene, publicidad y marquesinas" if I4_F.startswith("Boletas") else f"hoja {hj}: fila {sh_f} (S&H {sh or 0:,.2f}) + fila {pyp_f} (PyP {pyp or 0:,.2f})" if PS else "", ""),
+        ("i.5", "Agente de recaudación: percepciones y retenciones a depositar", ant("i.5"), "ARBA y AGIP: declaración de la 2ª quincena del mes de cierre", 2,
+         AGR.get("importe"), _fch(AGR.get("corte")), AGR.get("detalle", ""), AGR.get("obs", "") if AGR else "Falta controlar en ARBA y AGIP si la sociedad es agente"),
     ]),
     ("j", "Deudas Financieras", [(f"j.{k}", cta, v25, EXTR, 1, *deuda_banco(cta, obs)) for k, (cta, v25, obs) in enumerate(deudas_b, 1)] + [
         (f"j.{len(deudas_b) + 1}", "Préstamos bancarios (capital, sin intereses no devengados)", ant("j.prestamos"),
@@ -923,8 +987,9 @@ for letra, rubro, cuentas in PAT:
                 rp.cell(fila, col).alignment = Alignment(wrap_text=True, vertical="top")
         RPF[cod] = fila
         fila += 1
-if LEY_FALTA and "d.5" in RPF:   # con extractos faltantes el crédito queda Provisorio aunque esté el mes del cierre
-    rp.cell(RPF["d.5"], 10, f'=IF(D{RPF["d.5"]}="","Pendiente","Provisorio")')
+for _cod in ("d.5a", "d.5b"):   # con extractos o datos faltantes el crédito queda Provisorio aunque esté el mes del cierre
+    if LEY_FALTA or not LEY["categoria"] or not LEY_CFG.get("sct"):
+        rp.cell(RPF[_cod], 10, f'=IF(D{RPF[_cod]}="","Pendiente","Provisorio")')
 rp.freeze_panes = "D6"
 RP_FIN = fila - 1
 
@@ -1018,7 +1083,7 @@ PCT_DEFECTO = {
     "Alquileres y Expensas": (1, 0, 0), "Gastos bancarios": (1, 0, 0), "Gastos de mantenimiento": (1, 0, 0),
     "Gastos de sistemas": (0, 1, 0), "Comisiones de tarjetas": (0, 1, 0), "Movilidad y viáticos": (0.35, 0.65, 0),
     "Honorarios profesionales": (0.2845, 0.7155, 0), "Imprenta y Papelería": (0.4, 0.6, 0),
-    "Impuesto a los Ingresos Brutos": (0, 1, 0), "Impuestos, tasas y contribuciones": (1, 0, 0), "Intereses": (0, 0, 1),
+    "Impuesto a los Ingresos Brutos": (0, 1, 0), "Impuestos, tasas y contribuciones": (1, 0, 0), "Impuesto Ley 25.413": (1, 0, 0), "Intereses": (0, 0, 1),
     "IVA Crédito Fiscal no computable": (0, 1, 0), "Residuos patogénicos": (0, 1, 0),
     "Servicios de luz, gas, teléfono, internet": (0.3, 0.7, 0), "Servicios de vigilancia": (1, 0, 0),
     "Servicios varios": (0.7, 0.3, 0), "Sueldos y cargas sociales": (0, 1, 0), "Sindicatos y obras sociales": (0, 1, 0), "Amortizaciones de bienes de uso": (1, 0, 0),
@@ -1048,6 +1113,7 @@ MAPA = {
     "Intereses por descubierto": "Intereses",
     "Intereses por facilidades de pago": "Intereses",
     "Intereses fiscales": "Intereses",
+    "Impuesto Ley 25.413": "Impuesto Ley 25.413",
     "Comisiones de tarjetas": "Comisiones de tarjetas",
     "Gastos de tarjetas": "Comisiones de tarjetas",
     "Comisiones de Mercado Libre": "Comisiones de tarjetas",
@@ -1082,7 +1148,7 @@ encabezado(cl, 5, ["Línea del Resumen de Resultados", "Cuenta del Anexo 2", "To
                    "Cuenta del Anexo 2", f"Adm. {A_ANT}", f"Comerc. {A_ANT}", f"Financ. {A_ANT}", f"Total {A_ANT}", "% Adm.", "% Com.", "% Fin."])
 r = 6
 for e, n, f, fa, o, t in LINEAS:
-    if t not in ("pres", "alq", "exp", "agua", "gasto", "gc", "matr", "sind", "muni", "banco", "descub", "planes", "intfis", "amort", "boleta"):
+    if t not in ("pres", "alq", "exp", "agua", "gasto", "gc", "matr", "sind", "muni", "banco", "descub", "planes", "intfis", "ley", "amort", "boleta"):
         continue
     m = MAPA.get(n, "")
     obs = ""
@@ -1228,14 +1294,17 @@ gn["A22"] = "Menos: anticipos (Resumen Patrimonial d.7)"
 gn["B22"] = f"='Resumen Patrimonial'!F{RPF['d.7']}"
 gn["A23"] = "Menos: retenciones (Resumen Patrimonial d.6)"
 gn["B23"] = f"='Resumen Patrimonial'!F{RPF['d.6']}"
-gn["A24"] = "Saldo a pagar / (a favor)"
-gn["B24"] = "=B21-B22-B23"
-for r in range(21, 25):
+gn["A24"] = "Menos: impuesto a los débitos y créditos Ley 25.413 (Resumen Patrimonial d.5, d.5a y d.5b)"
+gn["B24"] = "=" + "+".join(f"'Resumen Patrimonial'!F{RPF[k]}" for k in ("d.5", "d.5a", "d.5b"))
+gn["A25"] = "Saldo a pagar / (a favor)"
+gn["B25"] = "=B21-B22-B23-B24"
+for r in range(21, 26):
     num(gn.cell(r, 2))
     gn.cell(r, 2).border = CAJA
-gn["A21"].font = gn["A24"].font = B
-gn["A26"] = "El impuesto determinado va al Estado de Resultados y a la Provisión (Resumen Patrimonial i.3). Impuesto diferido: pendiente (el socio a cargo)."
-gn["A26"].font = NOTA
+gn["A24"].alignment = Alignment(wrap_text=True, vertical="top")
+gn["A21"].font = gn["A25"].font = B
+gn["A27"] = "El impuesto determinado va al Estado de Resultados y a la Provisión (Resumen Patrimonial i.3). Impuesto diferido: pendiente (el socio a cargo)."
+gn["A27"].font = NOTA
 rp.cell(RPF["i.3"], 4, "=Ganancias!B21")
 rp.cell(RPF["i.3"], 4).fill = PatternFill()
 rp.cell(RPF["i.3"], 12, "Fórmula: hoja Ganancias, celda B21")
