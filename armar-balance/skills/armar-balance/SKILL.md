@@ -26,6 +26,7 @@ cd "${CLAUDE_PLUGIN_ROOT:-.}" && python scripts/generar_lote.py
 | `<config>` | Nombre del archivo de config sin `.json` (ej. `sanar-1`). Sin nombres: todas las de la carpeta de configs. |
 | `--destino=` | Carpeta de salida, con todos los Balances juntos. Default: `EERR 2026/Cierre MM-AAAA` según el cierre de cada sociedad (pisa el Balance de la sociedad). **Primero generar en una carpeta de prueba** y validar; copiar a la unidad solo si el usuario lo pide. Antes de pisar Balances en la unidad, copiar los actuales a `EERR 2026/Respaldos/AAAA-MM-DD HH.MM` (fecha y hora del respaldo, sin otra palabra); nunca crear carpetas de respaldo sueltas en `EERR 2026`. Quedan solo los **2 respaldos más recientes**: al crear uno nuevo, borrar los más viejos (la unidad los manda a la papelera). |
 | `--config-dir=` | Carpeta de configs (default: `EERR 2026/Config Balance`). |
+| `--version-vieja` | Guardar en la unidad aunque haya una versión más nueva publicada. **Nunca agregarlo por cuenta propia: solo si el usuario lo pide en ese momento.** |
 
 Claves del config: `cierre` (AAAA-MM-DD; default 2026-11-30), `ultimo_mes_con_datos` (AAAAMM; default el mes anterior al actual), `meses_cargados` (pisa el cálculo anterior), `razon_social`, `registro`, `ejercicio_nro`, `bancos`, `fci_2025`, `deudas_bancarias`, `ganancias_2025`, `mapa_anexo2`, `comparativo` (ver `transcribir-comparativo.md`), `retenciones_ganancias` y `prestamos` (ver abajo).
 
@@ -34,6 +35,19 @@ Claves del config: `cierre` (AAAA-MM-DD; default 2026-11-30), `ultimo_mes_con_da
 **Vínculos a la fuente (desde 0.5.11, pedido del 03/12):** en 'Resumen Resultados' cada importe (azul subrayado) es un hipervínculo al archivo de donde sale: la celda exacta de la hoja EERR del papel de liquidaciones (o del AUTOMATICO, o del total del papel de trabajo mensual), la hoja 'Compras portal iva' del papel del mes (o el libro del Portal IVA) para compras y gastos, la fila del concepto en el T&S para sindicatos y matrícula, y el PDF del F.931 o de la boleta para sueldos, publicidad y marquesinas. La ruta es RELATIVA a `EERR 2026/Cierre MM-AAAA`, así funciona en Mac y Windows con la unidad sincronizada; si el Balance se abre desde otra carpeta (por ejemplo una de prueba), los vínculos no resuelven.
 
 **El Balance NO lee el EERR (desde 0.5.9, pedido del 02/12: "esta habilidad reemplaza el estado de resultados").** Ventas exentas y gravadas, IIBB, IVA prorrateo y las tasas municipales de los meses sin boleta salen de la hoja EERR del **papel de liquidaciones que usa el equipo** (`AAAA00-liquidaciones-…xlsx` en `01-Impuestos Mensuales` o su carpeta de año; el mes de cada columna se toma de la hoja a la que apuntan las fórmulas). Si ese papel no tiene el mes (o tiene 0 en ventas o IIBB), se usa el papel `… - AUTOMATICO.xlsx` y la celda va en **amarillo**. Si el mes no está en ningún papel de liquidaciones (por ejemplo diciembre 2025 o los meses de 2025 de los cierres de marzo a septiembre), sale del **papel de trabajo mensual** (carpeta del mes, su subcarpeta IVA o `controles/AAAAMM`; hojas LIQUI/tasas-IIBB o Ventas portal iva/imputacion compras) y la celda va en **naranja**. Lo que no está en ningún papel queda vacío y en **rojo** en los meses ya liquidados. Sin color = papel de liquidaciones del equipo. 'Origen por mes', punto 2, muestra el origen de cada mes.
+
+### Versión (desde 0.5.37)
+
+Al arrancar, `generar_lote.py` compara la versión que está corriendo con la publicada en GitHub (lectura pública, sin clave, no manda datos):
+
+- **Última versión**: lo dice en una línea y sigue.
+- **Vieja y destino en la unidad** (el default, o un `--destino` adentro de la unidad): frena antes de generar nada. Actualizar y repetir.
+- **Vieja y carpeta de prueba**: avisa y sigue. Decírselo al usuario. **Esos Balances no se copian a la unidad**: actualizar, regenerar con la versión nueva y recién ahí copiar.
+- **No se pudo verificar** (sin internet, GitHub no responde): avisa y sigue. Decírselo al usuario.
+
+Para actualizar: `claude plugin marketplace update estudiobva-skills`, después `claude plugin update armar-balance@estudiobva-skills`, volver a correr `pip install -r requirements.txt` y `npm install` en la carpeta nueva del plugin, y abrir una sesión nueva (la abierta sigue con la carpeta vieja). `claude` puede no estar en el PATH con la app de escritorio: buscar el ejecutable de la app.
+
+La versión con la que se armó cada Balance queda escrita en la hoja 'Índice', línea "Generado el…".
 
 ### Validar (sin Excel)
 

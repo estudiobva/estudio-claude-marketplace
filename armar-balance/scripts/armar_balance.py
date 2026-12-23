@@ -25,6 +25,7 @@ import json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import alquileres
 import fuentes
+import version
 
 CFG = json.load(open(CFGP, encoding="utf-8"))
 # Cierre del ejercicio (config "cierre" AAAA-MM-DD; por defecto 30/11/2026) → meses, fechas y textos
@@ -1887,7 +1888,7 @@ rp.conditional_formatting.add(f"J6:J{RP_FIN}", CellIsRule(operator="equal", form
 
 # ============================================================ Índice
 ix = hoja("Índice", f"BALANCE — PROTOTIPO ({CORTO}, ejercicio Nº {EJ_NRO}: 01/{MESES[0].replace('-', '/')} – {CIERRE})", [30, 70, 60])
-ix["A4"] = (f"Generado el {datetime.now():%d/%m/%Y %H:%M}. Las liquidaciones mensuales (IVA, IIBB, Seguridad e Higiene, Publicidad) NO están acá: "
+ix["A4"] = (f"Generado el {datetime.now():%d/%m/%Y %H:%M} con armar-balance {version.instalada() or '(sin versión)'}. Las liquidaciones mensuales (IVA, IIBB, Seguridad e Higiene, Publicidad) NO están acá: "
             "viven en el papel de liquidaciones. Este libro toma de ahí los totales por mes y suma lo que el papel no tiene.")
 ix["A4"].font = NOTA
 ix["A4"].alignment = Alignment(wrap_text=True)
