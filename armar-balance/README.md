@@ -6,6 +6,7 @@ Libro de Balance (EECC) prototipo por sociedad: Situación Patrimonial, Estado d
 |---|---|
 | `scripts/generar_lote.py` | Genera los Balances de las sociedades de la carpeta de configs (`EERR 2026/Config Balance` en la unidad). |
 | `scripts/armar_balance.py` | Un Balance: `armar_balance.py <salida.xlsx> <config.json>`. |
+| `scripts/version.py` | Compara la versión instalada con la publicada en GitHub: si es vieja, `generar_lote.py` no guarda en la unidad (salvo `--version-vieja`). |
 | `scripts/fuentes.py` | Lectores de las fuentes de la unidad (papel mensual, T&S, Cuadro FCI banco para el rendimiento y el saldo FCI, planes, F.931, anticipos, DDJJ Ganancias). |
 | `scripts/alquileres.py` | Alquileres, expensas, ABL y AySA de la planilla unificada: factura del locador o contrato, con alertas. |
 | `scripts/stock.py` | Existencia final desde el stock valorizado del cliente: mes del cierre, suma de las farmacias de la sociedad y control de valuación. |
