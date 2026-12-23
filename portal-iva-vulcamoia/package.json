@@ -1,6 +1,6 @@
 {
   "name": "portal-iva-vulcamoia",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Portal IVA -> input_portal COMPRAS/VENTAS con clasificacion de proveedores (Vulcamoia).",
   "private": true,
   "license": "UNLICENSED",
