@@ -461,12 +461,16 @@ for e, n, f, fa, o, t in LINEAS:
                 vals[i], niv[i] = round(pp[i], 2), 2
             elif liq[i] not in (None, 0):
                 vals[i], niv[i] = liq[i], 2 if org[i][0] == "" else 3
+        despues = [i for i in range(HASTA, 12) if bol[i] is not None]      # CABA: la cuota del último trimestre, antes de liquidar el mes
+        for i in despues:
+            vals[i] = round(bol[i], 2)
         cubre = [MESES[i] for i in range(HASTA) if bol[i] is not None]
         recurrente = any(v not in (None, 0) for v in vals)
         for i in range(HASTA):
             if vals[i] is None and recurrente and _mes_con_ventas(i) and (fila, i) not in SIN_FALTA:
                 niv[i] = 0
         o2 = (f"Boletas: {len(cubre)} de {HASTA} meses. " if cubre else "Sin boletas en la unidad. ")
+        o2 += f"Además, boleta de {', '.join(MESES[i] for i in despues)} (mes sin liquidar). " if despues else ""
         for k, rot in ((2, "Sin boleta, del papel de liquidaciones (amarillo)"), (3, "Sin boleta, del AUTOMATICO o papel de trabajo (naranja)")):
             ms = [MESES[i] for i in range(HASTA) if niv[i] == k]
             o2 += f"{rot}: {', '.join(ms)}. " if ms else ""
@@ -617,7 +621,7 @@ for e, n, f, fa, o, t in LINEAS:
     if n not in RRF:
         continue
     r_ = RRF[n]
-    for i in range(min(HASTA, 12)):
+    for i in range(12 if t == "boleta" else min(HASTA, 12)):
         c = rr.cell(r_, 2 + i)
         if not isinstance(c.value, (int, float)) or not c.value or (c.comment and c.comment.author == "armar-balance"):
             continue
@@ -1790,7 +1794,9 @@ for _e, _k, _n in (("Seguridad e Higiene", "seh", "Seguridad e Higiene"), ("Publ
     _pap = [(v if isinstance(v, (int, float)) and v else None) for v in (_pap or [None] * 12)]
     if not any(BOL[_k]) and not any(_pap[:HASTA]):
         continue
-    for i, m in enumerate(fuentes.MESES_AAAAMM[:HASTA]):
+    for i, m in enumerate(fuentes.MESES_AAAAMM):
+        if i >= HASTA and BOL[_k][i] is None:
+            continue
         det = [x for x in fuentes.BOLETAS if x["tipo"] == _k and x["periodo"] == m]
         b_, p_ = BOL[_k][i], _pap[i]
         if b_ is None and _sin_boleta(_e, i):

@@ -123,6 +123,8 @@ def _parece_papel(nombre):
     if not fl.endswith(".xlsx") or nombre.startswith("~$") or _re.search(r"no va|no usar|automatico", fl):
         return False
     base = fl[:-5]
+    if _re.match(r"liqui iva-iibb \d\d-20\d\d", base):     # "LIQUI IVA-IIBB 01-2026 - …": el papel de un solo mes con otro nombre (28/12/2026)
+        return True
     if _re.search(r"pap[a-z]{0,2}l|trab[a-z]{0,2}j", _re.sub(r"[^a-z]", "", base)):  # papel, papeles, papaeles, pdetrabajo, trababjo
         return True
     return any(len(t) >= 5 and difflib.SequenceMatcher(None, t, w).ratio() >= 0.8
@@ -516,12 +518,19 @@ def boletas_tasas(hasta=12):
             avisos.append(f"{m}: {f} el total leído ({sum(x['importe'] for x in r):,.2f}) no coincide con el código de barras, revisar")
         for x in r:
             ren.append(dict(x, ruta=p, archivo=f, carpeta=m, ocr=p in img))
+    ren, reliq = boletas.sin_reliquidadas(ren)
     ren, reemp, ajenas = boletas.agrupar(ren)
+    rec = {}
+    for x, o in {(x["cuenta"], x["periodo"]): (x, o) for x, o in sorted(reliq, key=lambda z: z[0]["vto"])}.values():   # si se reliquidó más de una vez, la última
+        k = (x["vto"][:6], x["periodo"])
+        rec[k] = rec.get(k, 0.0) + x["importe"] - o["importe"]
+    avisos += [f"{p}: la cuota se volvió a liquidar con vencimiento {v}; va la boleta original y el recargo ({r:,.2f}) no está en Publicidad: "
+               f"si se pagó, cargarlo en Intereses fiscales de {v} (config cargas_manuales)" for (v, p), r in sorted(rec.items()) if r >= 1]
     avisos += [f"{x['carpeta']}: {x['archivo']} es de otra cuenta municipal ({x['cuenta']}): no se sumó, revisar si está en la carpeta equivocada" for x in ajenas]
     out = {k: [None] * 12 for k in ("seh", "pub", "marq")}
     BOLETAS.clear()
     for x in ren:
-        if x["periodo"] not in MESES_AAAAMM[:hasta]:
+        if x["periodo"] not in (MESES_AAAAMM if x["tipo"] == "pub" and x["municipio"] == "CABA" else MESES_AAAAMM[:hasta]):   # CABA: la del último trimestre puede estar antes de liquidar el mes
             continue
         i = MESES_AAAAMM.index(x["periodo"])
         out[x["tipo"]][i] = round((out[x["tipo"]][i] or 0.0) + x["importe"], 2)

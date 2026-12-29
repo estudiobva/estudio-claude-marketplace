@@ -182,13 +182,29 @@ def _brown(t):
 
 
 def _agip(t):
-    """Anuncio de CABA: tributo anual en cuotas; va el importe del primer vencimiento en el mes de la cuota."""
+    """Anuncio de CABA: tributo anual en cuotas; va el importe del primer vencimiento en el mes de la cuota. Un PDF puede traer
+    dos boletas (cuota vencida reliquidada con recargo + cuota del trimestre): salen dos renglones, el primero con reliquidada=True."""
     c = re.findall(r"CUOTA 0?(\d) ?- ?([A-Z]+) ?- ?ANO (20\d\d)", t)
     v = re.findall(r"MONTO DE LA CUOTA \$ ?(\d[\d.]*,\d\d)", t)
-    cta = _uno(r"(?<!\d)(003-\d{9}-\d)", t)
+    # cuenta del anuncio, sin dígito verificador; la boleta de una cuota reliquidada no la imprime completa: sale del código de barras
+    cta = _uno(r"(?<!\d)(003-\d{9})-\d", t)
+    if not cta:
+        cta = _uno(r"(?<!\d)\d\d100300(\d{9})20\d{6}\d{20,}", t)
+        cta = "003-" + cta if cta else ""
     out = [_r("pub", _p(a, _MES[m]), num(x), "", cta, _vto(t)) for (_, m, a), x in dict.fromkeys(zip(c, v)) if m in _MES]
     for a, n, x in dict.fromkeys(re.findall(r"\b(20\d\d) - 00([1-4]) \$ ?(\d[\d.,]*)", t)):     # cuotas vencidas, con intereses
-        out.append(_r("pub", _p(a, int(n) * 3), num(x), "", cta, _vto(t)))
+        out.append(dict(_r("pub", _p(a, int(n) * 3), num(x), "", cta, _vto(t)), reliquidada=True))
+    # formato 2026 ("1°VTO. … Año … Cuota: 02"): el texto del PDF sale desordenado, así que cuenta, vencimiento, importe en centavos,
+    # año y cuota se leen del código de barras; el importe tiene que estar impreso en la boleta
+    imp = {num(x) for x in re.findall(r"\$ ?(\d[\d.,]*[.,]\d\d)(?!\d)", t)}
+    bar = [b for b in dict.fromkeys(re.findall(r"(?<!\d)\d21003\d{11}(20\d{6})(\d{10})(20\d\d)00([1-4])\d{12}(?!\d)", t)) if int(b[1]) / 100 in imp]
+    for f, x, a, n in bar:
+        out.append(_r("pub", _p(a, int(n) * 3), int(x) / 100, "", cta, f))
+    if not bar:      # escaneada, con el código de barras ilegible: los rótulos, si salieron en orden
+        v = re.search(r"1.VTO\. (\d\d)/(\d\d)/(20\d\d) \$ ?(\d[\d.,]*[.,]\d\d)\b(?=[^\0]{0,120}2.VTO)", t)
+        q = re.search(r"ANO: ?(20\d\d) CUOTA: ?0?([1-4])\b", t)
+        if v and q:
+            out.append(_r("pub", _p(q[1], int(q[2]) * 3), num(v[4]), "", cta, v[3] + v[2] + v[1]))
     return out
 
 
@@ -232,10 +248,21 @@ def en_cero(texto):
     return "PERIODO DEUDA RECARGO TOTAL" in t and not re.search(r"(?<![\d.])\d{3,}[.,]\d{1,2}(?![\d.])", t)
 
 
+def sin_reliquidadas(renglones):
+    """Cuota de CABA que se volvió a liquidar con recargo porque estaba impaga: la publicidad va por la boleta ORIGINAL, en el mes
+    de la cuota, y el recargo es un interés del mes en que se reliquidó (criterio del estudio, 28/12/2026). Sin la boleta original
+    en la unidad, vale la reliquidada. Devuelve (renglones, reliquidadas que se sacaron con su original)."""
+    orig = {(x["cuenta"], x["periodo"]): x for x in renglones if x["tipo"] == "pub" and x["municipio"] == "CABA" and not x.get("reliquidada")}
+    fuera = [(x, orig[x["cuenta"], x["periodo"]]) for x in renglones if x.get("reliquidada") and (x["cuenta"], x["periodo"]) in orig]
+    ids = {id(x) for x, _ in fuera}
+    return [x for x in renglones if id(x) not in ids], fuera
+
+
 def agrupar(renglones):
     """Deja una sola boleta por tasa, cuenta y período. Si hay varias (copias o reimpresiones) vale la de vencimiento más
     nuevo, que es la que trae los recargos que se pagaron; la diferencia anual (concepto .02) se suma aparte.
-    Saca las de una cuenta ajena: aparece 1 o 2 veces, mientras otra cuenta del mismo municipio cubre los meses de alrededor.
+    Saca las de una cuenta ajena: aparece 1 o 2 veces, mientras otra cuenta del mismo municipio cubre los meses de alrededor
+    (en CABA no: cada anuncio tiene su propia cuenta).
     Devuelve (renglones, reemplazados, ajenos)."""
     docs = {}
     for x in renglones:
@@ -254,6 +281,6 @@ def agrupar(renglones):
     for (t, u, c, p, _), xs in mejor.items():
         cs = n[(t, u)]
         otra = max(cs, key=lambda z: len(cs[z]))
-        ajena = c != otra and len(cs[c]) <= 2 and len(cs[otra]) >= 4 and min(cs[otra]) <= p <= max(cs[otra])
+        ajena = u != "CABA" and c != otra and len(cs[c]) <= 2 and len(cs[otra]) >= 4 and min(cs[otra]) <= p <= max(cs[otra])
         (ajenos if ajena else buenos).extend(xs)
     return sorted(buenos, key=lambda x: (x["periodo"], x["tipo"], x["cuenta"])), reemp, ajenos
