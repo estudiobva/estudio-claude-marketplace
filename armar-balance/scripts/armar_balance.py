@@ -541,12 +541,24 @@ def _detalle_manual(x):
         filas_.append((base[0], d["importe"], *base[2:5], 0.0))
 
 
+# NC marcadas NO VA en la hoja de compras: ya vienen excluidas de la fuente; queda el detalle en el comentario de la celda
+_nombre_linea = {e: n for e, n, *_ in LINEAS}
+for m_, nv_ in fuentes.NO_VA.items():
+    for e_ in {x[0] for x in nv_}:
+        if RRF.get(_nombre_linea.get(e_)):
+            y_ = [x for x in nv_ if x[0] == e_]
+            rr.cell(RRF[_nombre_linea[e_]], 2 + fuentes.MESES_AAAAMM.index(m_)).comment = Comment(
+                f"Sin {len(y_)} NC marcadas NO VA en la hoja de compras ({sum(x[1] for x in y_):,.2f}):\n"
+                + "\n".join(f"{x[2]} {x[4]}-{x[5]}: {x[1]:,.2f}" for x in sorted(y_, key=lambda x: x[1])[:12])
+                + ("\n…" if len(y_) > 12 else ""), "armar-balance")
 for x in CFG.get("cargas_manuales", []):
     f_, i_ = RRF.get(x["concepto"]), (fuentes.MESES_AAAAMM.index(x["mes"]) if x["mes"] in fuentes.MESES_AAAAMM else None)
     if f_ is None or i_ is None:
         raise SystemExit(f"cargas_manuales: no existe {x['concepto']} {x['mes']}")
     c = rr.cell(f_, 2 + i_)
     if x.get("reemplaza") is not None and x.get("importe") is not None:   # corrige la fuente solo mientras traiga el importe errado
+        if isinstance(c.value, (int, float)) and abs(c.value - x["importe"]) < 1 and abs(x["importe"] - x["reemplaza"]) >= 1:
+            continue   # la fuente ya trae el importe corregido (NC marcadas NO VA o papel arreglado): no se corrige dos veces ni se avisa
         if not (isinstance(c.value, (int, float)) and abs(c.value - x["reemplaza"]) < 1):
             print(f"AVISO cargas_manuales: {x['concepto']} {x['mes']} ya no es {x['reemplaza']:,.2f} sino {c.value}: no se corrigió, revisar", file=sys.stderr)
             c.comment = Comment(f"REVISAR: la fuente cambió, no se aplicó la corrección. {x.get('nota') or ''}", "armar-balance")
@@ -1697,13 +1709,17 @@ for i, m in enumerate(fuentes.MESES_AAAAMM):
     og.cell(r, 1, MESES[i])
     og.cell(r, 2, arch)
     man_ = {x_: MANUAL_DELTA[(x_, i)] for x_ in filas_compras if (x_, i) in MANUAL_DELTA}  # cargas manuales sobre líneas de compras
-    num(og.cell(r, 4, round(tot + sum(man_.values()), 2)))
+    nv_ = sum(x_[1] for x_ in fuentes.NO_VA.get(m, []))  # NC marcadas NO VA: están en la hoja y no en el Balance
+    num(og.cell(r, 4, round(tot - nv_ + sum(man_.values()), 2)))
     num(og.cell(r, 5, "=" + "+".join(f"'Resumen Resultados'!{col}{x}" for x in filas_compras)
                + (f"-{round(fuera_, 2)}" if (fuera_ := PRES_INT[i] + ALQ_CONTRATO[i] + (AGUAM[i] if AGUA_NIV[i] == 2 else 0.0)) else "")))  # menos lo que vino de la planilla de alquileres
     num(og.cell(r, 6, round(excl, 2)))
     og.cell(r, 7, f'=IF(ABS(D{r}-E{r}-F{r})<1,"OK","REVISAR: "&TEXT(D{r}-E{r}-F{r},"#,##0.00"))')
     if sin_linea:
         og.cell(r, 3, "Sin línea en el Balance: " + ", ".join(f"{c} {v:,.2f}" for c, v in sin_linea.items()))
+    if nv_:
+        og.cell(r, 3, "; ".join(filter(None, [og.cell(r, 3).value, f"Hoja {tot:,.2f} sin {len(fuentes.NO_VA[m])} NC marcadas NO VA ({nv_:,.2f})"])))
+        og.cell(r, 3).alignment = Alignment(wrap_text=True, vertical="top")
     if man_:
         og.cell(r, 3, "; ".join(filter(None, [og.cell(r, 3).value, f"Hoja {tot:,.2f} más cargas manuales: " + ", ".join(
             f"{rr.cell(x_, 1).value} {v:,.2f}" for x_, v in man_.items())])))

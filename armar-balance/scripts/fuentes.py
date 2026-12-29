@@ -262,10 +262,21 @@ def _cuit_servicio(prov):
     return next((c for k, c in SERVICIOS_SIN_CUIT if n.startswith(k)), "")
 
 
+NO_VA_LEIDAS = {}  # ruta del papel -> [(concepto, costo, proveedor, CUIT, punto de venta, número)] de las NC marcadas NO VA
+NO_VA = {}         # aaaamm -> lo mismo, solo del archivo que se usó ese mes
+
+
+def _es_no_va(fila):
+    """El equipo escribe NO VA al costado del comprobante (columna AJ del papel) cuando no tiene que ir al Balance."""
+    return any(isinstance(v, str) and " ".join(v.split()).upper().rstrip(".") == "NO VA" for v in fila)
+
+
 def leer_papel_compras(path):
     """Todas las compras de la hoja "Compras portal iva" del papel mensual, RECLASIFICADAS desde cero con el
     Maestro de Proveedores por CUIT (reunión del 01/12/2026): la clasificación que trae el papel (columna
     PROVEEDORES o Rubro EERR) respalda la DDJJ de IVA y acá no se usa, salvo para un CUIT que no está en el Maestro.
+    Las notas de crédito marcadas NO VA (NCR que se tomaron en la DDJJ y no corresponden) no se imputan: quedan en
+    NO_VA_LEIDAS. El total de la hoja las incluye, para que el control 2b muestre la diferencia.
     Devuelve ([(concepto EERR, costo, proveedor, cuenta Maestro)], avisos, total de la hoja).
     Costo = no gravado + exento + neto gravado (como armado-eerr); sin IVA discriminado, total − percepciones."""
     if path.lower().endswith(".csv"):
@@ -290,6 +301,7 @@ def leer_papel_compras(path):
     col_vieja = next((h[k] for k in ("PROVEEDORES", "RUBRO EERR") if k in h), None)
     icuit, iden = h["NRO. DOC. VENDEDOR"], h.get("DENOMINACIÓN VENDEDOR", h.get("DENOMINACION VENDEDOR", 6))
     out, avisos, total = [], [], 0.0
+    no_va = NO_VA_LEIDAS[path] = []
     for r in rows[hi + 1:]:
         if len(r) <= icuit or not hasattr(r[0], "year"):
             continue  # títulos, cuadros y totales (los comprobantes tienen fecha en la columna A)
@@ -325,6 +337,12 @@ def leer_papel_compras(path):
             concepto, cuenta, prov, cu = "ALQUILERES", f"Alquileres (punto de venta {int(pv)})", f"{prov} (PV {int(pv)})", f"{cu} PV {int(pv)}"
         elif cu in CUIT_LOCADORES and not concepto.startswith("EXCLUIDO"):  # locador de la sociedad: es alquiler aunque el Maestro diga otra cosa
             concepto = "ALQUILERES"
+        if _es_no_va(r):
+            if costo < 0:
+                col_n = h.get("NÚMERO DE COMPROBANTE", h.get("NUMERO DE COMPROBANTE"))
+                no_va.append((concepto, costo, prov, cu, pv, str(r[col_n]).split(".")[0] if col_n is not None else ""))
+                continue
+            avisos.append(f"{prov}: comprobante marcado NO VA que no es nota de crédito ({costo:,.2f}): no se excluyó, revisar")
         out.append((concepto, costo, prov, cuenta, cu, g(r, "IMPORTE TOTAL")))
     return out, "; ".join(sorted(set(avisos))), total
 
@@ -360,6 +378,7 @@ def compras_por_concepto(eerr_path=None):
     del mes reclasificado con el Maestro (trae las NCR si el libro las tiene)."""
     CONTROL_COMPRAS.clear()
     DETALLE_COMPRAS.clear()
+    NO_VA.clear()
     papel, origen = {}, {}
     for i, m in enumerate(MESES_AAAAMM):
         datos, nota, p, tot, notas, src = None, "", None, None, [], "Papel"
@@ -394,6 +413,13 @@ def compras_por_concepto(eerr_path=None):
         txt = ("hoja Compras portal iva reclasificada con el Maestro de Proveedores" if src == "Papel"
                else ("libro del Portal IVA sin las NCR conciliadas" if "sin-ncr" in os.path.basename(p).lower() else "libro del Portal IVA")
                + " reclasificado con el Maestro (no hay papel de trabajo del mes)")
+        if NO_VA_LEIDAS.get(p):
+            NO_VA[m] = NO_VA_LEIDAS[p]
+            por = collections.Counter()
+            for x in NO_VA[m]:
+                por[x[2]] += x[1]
+            nota = "; ".join(filter(None, [f"sin {len(NO_VA[m])} NC marcadas NO VA en la hoja ({sum(por.values()):,.2f}): "
+                                           + ", ".join(f"{k} {v:,.2f}" for k, v in por.most_common()), nota]))
         origen[m] = (src, f"{rel}, {txt}" + (f" — {nota}" if nota else ""))
     conceptos = {c for agg in papel.values() for c in agg}
     valores = {c: [papel[i].get(c, 0.0) if i in papel else 0.0 for i in range(12)] for c in conceptos}
