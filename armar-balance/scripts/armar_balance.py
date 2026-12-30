@@ -33,6 +33,7 @@ _C = date.fromisoformat(CFG.get("cierre", "2026-11-30"))
 _MES = [((_C.year * 12 + _C.month - 1 - k) // 12, (_C.year * 12 + _C.month - 1 - k) % 12 + 1) for k in range(11, -1, -1)]
 fuentes.configurar(CFG["cuit"], meses=[f"{y}{m:02d}" for y, m in _MES])
 fuentes.FCI_ALIAS = CFG.get("fci_alias") or [CFG["nombre"]]
+fuentes.SIN_NCR = bool(CFG.get("sin_ncr"))
 SOC = CFG["razon_social"]
 CORTO = CFG["nombre"]
 CUIT = fuentes.CUIT_FMT
@@ -146,7 +147,16 @@ def obs_origen(nombre_liq):
 SIN_FALTA = set()   # (fila, mes) que va vacío a propósito: no se pinta en rojo
 
 
+# Cuenta municipal habilitada durante el ejercicio (config "tasas_desde": {tasa: AAAAMM}): los meses anteriores no llevan boleta
+TASAS_DESDE = CFG.get("tasas_desde") or {}
+for _t, _d in TASAS_DESDE.items():
+    if _t not in ("Seguridad e Higiene", "Publicidad", "Marquesinas") or not (isinstance(_d, str) and len(_d) == 6 and _d.isdigit() and 1 <= int(_d[4:]) <= 12):
+        raise SystemExit(f"tasas_desde: {_t!r}: {_d!r} no es una tasa (Seguridad e Higiene, Publicidad, Marquesinas) con su mes AAAAMM")
+
+
 def _sin_boleta(concepto, i):
+    if fuentes.MESES_AAAAMM[i] < TASAS_DESDE.get(concepto, ""):
+        return True
     return concepto == "Publicidad" and BOL["trimestral"] and int(fuentes.MESES_AAAAMM[i][4:]) % 3 != 0
 
 
@@ -1667,7 +1677,12 @@ for i, m in enumerate(fuentes.MESES_AAAAMM):
     r += 1
 og.cell(r, 1, "Reunión del 01/12: todas las compras salen de la hoja 'Compras portal iva' del papel mensual, reclasificadas con el Maestro "
               "(la clasificación del papel respalda la DDJJ de IVA y no se usa); los meses sin papel siguen con el libro de compras y el Maestro.").font = NOTA
-r += 2
+r += 1
+if CFG.get("sin_ncr"):
+    og.cell(r, 1, "Esta sociedad no tiene NCR de recupero: sus notas de crédito de droguería son comunes y se restan"
+                  + (f" ({CFG['sin_ncr']})" if isinstance(CFG["sin_ncr"], str) else "") + ".").font = NOTA
+    r += 1
+r += 1
 
 og.cell(r, 1, "2. Papel de liquidaciones: de dónde sale cada mes de ventas, IIBB, prorrateo, Seguridad e Higiene y Publicidad").font = B
 r += 1
@@ -1829,6 +1844,15 @@ for _e, _k, _n in (("Seguridad e Higiene", "seh", "Seguridad e Higiene"), ("Publ
             c.hyperlink, c.font = _vinc(det[0]["ruta"]), FONT_VINC
         _r += 1
 _r += 1
+for _t, _d in TASAS_DESDE.items():
+    tm.cell(_r, 1, f"{_t}: cuenta municipal habilitada desde {_d[4:]}-{_d[:4]}; los meses anteriores no llevan boleta.")
+    _r += 1
+    for i, m in enumerate(fuentes.MESES_AAAAMM):   # si hay un dato anterior al alta, la fecha del config está mal o el dato no corresponde
+        _p = ((PAPEL_EERR if _t == "Seguridad e Higiene" else PAPEL_PYP) or {}).get(_t) or [None] * 12
+        _b = BOL[{"Seguridad e Higiene": "seh", "Publicidad": "pub"}.get(_t, "marq")][i]
+        if m < _d and (_b or (isinstance(_p[i], (int, float)) and _p[i])):
+            tm.cell(_r, 1, f"Aviso: {_t} {MESES[i]} es anterior al alta de la cuenta y tiene " + ("boleta (se tomó)" if _b else "importe en el papel (no se tomó)") + ": revisar tasas_desde")
+            _r += 1
 for x in BOL["avisos"] + [f"{y['archivo']}: {y['importe']:,.2f} reemplazada por una boleta del mismo período con vencimiento posterior" for y in BOL["reemplazadas"]]:
     tm.cell(_r, 1, "Aviso: " + x)
     _r += 1
