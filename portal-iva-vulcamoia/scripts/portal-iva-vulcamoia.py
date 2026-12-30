@@ -162,7 +162,7 @@ def apartar(ruta):
 # ── controles (los mismos que las fórmulas del libro, calculados en Python) ─
 def importe_l(r):
     import procesar_portal_iva as P
-    return float(r.tot) if int(r.tipo) in P.TIPO_C else float(r.neto) + float(r.ng) + float(r.ex)
+    return P.importe_l(r.tipo, r.neto, r.ng, r.ex, r.tot, getattr(r, 'trib', 0.0))
 
 
 def controles(periodos, c, v):

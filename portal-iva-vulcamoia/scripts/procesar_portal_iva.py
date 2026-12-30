@@ -29,6 +29,40 @@ NS = {'a': 'http://fisca.afip.gob.ar/xml'}
 NUM = '_-* #,##0.00_-;\\-* #,##0.00_-;_-* "-"??_-;_-@_-'
 NC_TIPOS = (3, 8, 13)            # notas de crédito A, B, C
 TIPO_C = (11, 13)                # factura y NC tipo C: no generan crédito fiscal
+TIPO_B = (6, 7, 8)               # factura, ND y NC tipo B: el portal las trae sin neto discriminado
+# Percepciones e impuestos del CSV de compras: en un comprobante B no forman parte de las
+# "Operaciones que no generan Crédito Fiscal" del libro_iva.xml (p. ej. 10/2026, Aeropuertos
+# Argentina 2000: total 33.218,18 - perc. IIBB 1.718,18 = 31.500 en el libro).
+TRIBUTOS = ('Importe de Per. o Pagos a Cta. de Otros Imp. Nac.', 'Importe de Percepciones de Ingresos Brutos',
+            'Importe de Impuestos Municipales', 'Importe de Percepciones o Pagos a Cuenta de IVA',
+            'Importe de Impuestos Internos', 'Importe Otros Tributos')
+
+
+def es_b_sin_discriminar(tipo, neto, ng, ex):
+    """Comprobante B que llega con neto, no gravado y exento en cero."""
+    return int(tipo) in TIPO_B and round(float(neto) + float(ng) + float(ex), 2) == 0
+
+
+def importe_l(tipo, neto, ng, ex, tot, trib=0.0):
+    """Importe de la columna L de COMPRAS (misma lógica que la fórmula de la planilla).
+    C: Importe Total. B sin discriminar: Importe Total menos percepciones/impuestos. Resto: G+H+I."""
+    if int(tipo) in TIPO_C:
+        return float(tot)
+    if es_b_sin_discriminar(tipo, neto, ng, ex):
+        return round(float(tot) - float(trib), 2)
+    return float(neto) + float(ng) + float(ex)
+
+
+def formula_l(n, tipo, neto, ng, ex, trib):
+    if es_b_sin_discriminar(tipo, neto, ng, ex):
+        return f'=K{n}-{round(float(trib), 2)}' if round(float(trib), 2) else f'=K{n}'
+    return f'=IF(OR(B{n}=11,B{n}=13),K{n},G{n}+H{n}+I{n})'
+
+
+def trib_de_formula(v):
+    """Lee el descuento de tributos de una fórmula '=K5-1718.18' escrita por formula_l."""
+    m = re.fullmatch(r'=K\d+(?:-([\d.]+))?', str(v or '').strip())
+    return float(m.group(1)) if m and m.group(1) else 0.0
 LAST = 4186                      # última fila con formato en la plantilla de COMPRAS
 YELLOW = PatternFill('solid', fgColor='FFFF00')
 ORANGE = PatternFill('solid', fgColor='FFC000')
@@ -144,9 +178,11 @@ def armar_compras(periodos, tmpl, clasif, out_dir):
                     nro=str(r['Número de Despacho']) if impo else int(r['Número de Comprobante']),
                     cuit=int(r['Nro. Doc. Vendedor']), nom=r['Denominación Vendedor'],
                     neto=r['Total Neto Gravado'], ng=r['Importe No Gravado'], ex=r['Importe Exento'],
-                    iva=r['Total IVA'], tot=r['Importe Total'], per=p))
+                    iva=r['Total IVA'], tot=r['Importe Total'], per=p,
+                    trib=sum(float(pd.to_numeric(r.get(k), errors='coerce') or 0)
+                             for k in TRIBUTOS if k in r.index and pd.notna(r.get(k)))))
     c = pd.DataFrame(rows)
-    for k in ['neto', 'ng', 'ex', 'iva', 'tot']:
+    for k in ['neto', 'ng', 'ex', 'iva', 'tot', 'trib']:
         c[k] = pd.to_numeric(c[k], errors='coerce').fillna(0).round(2)
     c['ns'] = c['nro'].astype(str).str.zfill(20)
     c = c.sort_values(['fecha', 'tipo', 'pv', 'ns'], na_position='last').reset_index(drop=True)
@@ -164,15 +200,21 @@ def armar_compras(periodos, tmpl, clasif, out_dir):
         ws.cell(n, 6, r.nom)
         for j, k in zip(range(7, 12), ['neto', 'ng', 'ex', 'iva', 'tot']):
             ws.cell(n, j, float(r[k])).number_format = NUM
-        # tipo C: sin discriminar -> toma el importe total
-        ws.cell(n, 12, f'=IF(OR(B{n}=11,B{n}=13),K{n},G{n}+H{n}+I{n})').number_format = NUM
+        # tipo C: toma el importe total; tipo B sin discriminar: total menos percepciones/impuestos
+        ws.cell(n, 12, formula_l(n, r.tipo, r.neto, r.ng, r.ex, r.trib)).number_format = NUM
+        if es_b_sin_discriminar(r.tipo, r.neto, r.ng, r.ex):
+            ws.cell(n, 12).comment = Comment(
+                f'Comprobante B sin neto discriminado: Importe Total (K) menos percepciones e impuestos '
+                f'({float(r.trib):,.2f}). Va a "Operaciones que no generan Crédito Fiscal".', 'Claude')
         m = ws.cell(n, 13)
         if isinstance(r.clasif, str) and r.clasif:
             m.value = r.clasif
         else:
             m.value = 'SIN CLASIFICAR'
             m.fill = ORANGE
-    ws['L2'].comment = Comment('Comprobantes tipo C (11 y 13), que no generan crédito fiscal: toma el Importe Total (col. K). Resto: G+H+I.', 'Claude')
+    ws['L2'].comment = Comment('Comprobantes tipo C (11 y 13), que no generan crédito fiscal: toma el Importe Total (col. K). '
+                               'Tipo B (6, 7, 8) sin neto discriminado: Importe Total menos percepciones e impuestos. '
+                               'Resto: G+H+I.', 'Claude')
     last = 2 + len(c)
     ws.auto_filter.ref = f'A2:M{last}'
     ws.freeze_panes = 'A3'
@@ -249,7 +291,7 @@ def hoja_resumen(wb, anio=None):
             continue
         anio = anio or f.year
         g = lambda j: float(src.cell(r, j).value or 0)
-        tot[m] = tot.get(m, 0) + (g(11) if tipo in TIPO_C else g(7) + g(8) + g(9))
+        tot[m] = tot.get(m, 0) + importe_l(tipo, g(7), g(8), g(9), g(11), trib_de_formula(src.cell(r, 12).value))
     nm = 'Resumen por Clasificación'
     pos = wb.sheetnames.index(nm) if nm in wb.sheetnames else 2
     if nm in wb.sheetnames:
@@ -301,7 +343,7 @@ def hoja_sin_clasificar(wb, c):
     s = c[c.clasif.isna()].copy()
     if s.empty:
         return []
-    s['imp'] = [r.tot if r.tipo in TIPO_C else r.neto + r.ng + r.ex for _, r in s.iterrows()]
+    s['imp'] = [importe_l(r.tipo, r.neto, r.ng, r.ex, r.tot, r.trib) for _, r in s.iterrows()]
     g = s.groupby('cuit').agg(nom=('nom', 'first'), n=('nom', 'size'), imp=('imp', 'sum')).sort_values('imp', ascending=False).reset_index()
     ws = wb.create_sheet(nm)
     H = ['CUIT', 'Denominación', 'Comprobantes', 'Neto + NG + Exento', 'Actividad encontrada', 'Clasificación sugerida', 'Confianza', 'Fuente', 'Estado']
