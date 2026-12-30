@@ -266,6 +266,9 @@ NO_VA_LEIDAS = {}  # ruta del papel -> [(concepto, costo, proveedor, CUIT, punto
 NO_VA = {}         # aaaamm -> lo mismo, solo del archivo que se usó ese mes
 
 
+SIN_NCR = False    # config "sin_ncr": la sociedad no tiene NCR, sus NC de droguería son comunes y siempre se restan
+
+
 def _es_no_va(fila):
     """El equipo escribe NO VA al costado del comprobante (columna AJ del papel) cuando no tiene que ir al Balance."""
     return any(isinstance(v, str) and " ".join(v.split()).upper().rstrip(".") == "NO VA" for v in fila)
@@ -338,11 +341,14 @@ def leer_papel_compras(path):
         elif cu in CUIT_LOCADORES and not concepto.startswith("EXCLUIDO"):  # locador de la sociedad: es alquiler aunque el Maestro diga otra cosa
             concepto = "ALQUILERES"
         if _es_no_va(r):
-            if costo < 0:
+            if costo < 0 and SIN_NCR:
+                avisos.append(f"{prov}: NC marcada NO VA ({costo:,.2f}) en una sociedad sin NCR: se restó igual, revisar la marca")
+            elif costo < 0:
                 col_n = h.get("NÚMERO DE COMPROBANTE", h.get("NUMERO DE COMPROBANTE"))
                 no_va.append((concepto, costo, prov, cu, pv, str(r[col_n]).split(".")[0] if col_n is not None else ""))
                 continue
-            avisos.append(f"{prov}: comprobante marcado NO VA que no es nota de crédito ({costo:,.2f}): no se excluyó, revisar")
+            else:
+                avisos.append(f"{prov}: comprobante marcado NO VA que no es nota de crédito ({costo:,.2f}): no se excluyó, revisar")
         out.append((concepto, costo, prov, cuenta, cu, g(r, "IMPORTE TOTAL")))
     return out, "; ".join(sorted(set(avisos))), total
 
